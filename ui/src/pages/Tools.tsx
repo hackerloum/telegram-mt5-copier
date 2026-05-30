@@ -1,0 +1,79 @@
+import { useState } from "react";
+import { useExportCSV, useVPSScript } from "@/api/queries";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Download, Server } from "lucide-react";
+
+export default function Tools() {
+  const exportCSV = useExportCSV();
+  const vpsScript = useVPSScript();
+  const [result, setResult] = useState("");
+
+  return (
+    <div className="space-y-5 max-w-xl">
+      <h1 className="text-lg font-semibold text-foreground">Tools</h1>
+
+      <Card className="bg-card border-border">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">Export Data</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Export all signals and trade history to CSV files in the exports folder.
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={exportCSV.isPending}
+            onClick={() =>
+              exportCSV.mutate(undefined, {
+                onSuccess: (d: unknown) => {
+                  const data = d as { signals_path: string; trades_path: string };
+                  setResult(`Signals: ${data.signals_path}\nTrades: ${data.trades_path}`);
+                },
+              })
+            }
+          >
+            <Download size={13} className="mr-1.5" />
+            {exportCSV.isPending ? "Exporting…" : "Export CSV"}
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card className="bg-card border-border">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">VPS Startup Script</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Generate a Windows startup script so the copier launches automatically on VPS reboot.
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={vpsScript.isPending}
+            onClick={() =>
+              vpsScript.mutate(undefined, {
+                onSuccess: (d: unknown) => {
+                  const data = d as { path: string };
+                  setResult(`Script created: ${data.path}`);
+                },
+              })
+            }
+          >
+            <Server size={13} className="mr-1.5" />
+            {vpsScript.isPending ? "Creating…" : "Create VPS Script"}
+          </Button>
+        </CardContent>
+      </Card>
+
+      {result && (
+        <Card className="bg-card border-border">
+          <CardContent className="pt-4">
+            <pre className="text-xs text-muted-foreground whitespace-pre-wrap font-mono">{result}</pre>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

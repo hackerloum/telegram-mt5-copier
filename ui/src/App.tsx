@@ -7,14 +7,11 @@ import RiskSettings from "@/pages/RiskSettings";
 import SignalLog from "@/pages/SignalLog";
 import PendingSignals from "@/pages/PendingSignals";
 import Positions from "@/pages/Positions";
-
-function PlaceholderPage({ name }: { name: string }) {
-  return (
-    <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
-      {name} — coming soon
-    </div>
-  );
-}
+import TrialSummary from "@/pages/TrialSummary";
+import Replay from "@/pages/Replay";
+import Symbols from "@/pages/Symbols";
+import News from "@/pages/News";
+import Tools from "@/pages/Tools";
 
 export default function App() {
   return (
@@ -30,11 +27,11 @@ export default function App() {
             <Route path="/signals"   element={<SignalLog />} />
             <Route path="/pending"   element={<PendingSignals />} />
             <Route path="/positions" element={<Positions />} />
-            <Route path="/trial"     element={<PlaceholderPage name="Trial Summary" />} />
-            <Route path="/replay"    element={<PlaceholderPage name="Replay" />} />
-            <Route path="/symbols"   element={<PlaceholderPage name="Symbols" />} />
-            <Route path="/news"      element={<PlaceholderPage name="News" />} />
-            <Route path="/tools"     element={<PlaceholderPage name="Tools" />} />
+            <Route path="/trial"     element={<TrialSummary />} />
+            <Route path="/replay"    element={<Replay />} />
+            <Route path="/symbols"   element={<Symbols />} />
+            <Route path="/news"      element={<News />} />
+            <Route path="/tools"     element={<Tools />} />
           </Routes>
         </main>
       </div>
