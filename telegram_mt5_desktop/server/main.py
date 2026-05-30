@@ -6,12 +6,131 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from server.ws_manager import ws_manager
 from server.routes import copier, channels, positions, signals, settings, symbols, news, tools, replay, history
-from server.deps import telegram, mt5
+from server.deps import telegram, mt5, executor, database, settings as svc
+
+
+async def _pending_loop():
+    """Re-validate pending-entry signals every 3 s and execute when price enters zone."""
+    while True:
+        await asyncio.sleep(3)
+        try:
+            if not telegram.running:
+                continue
+            loop = asyncio.get_event_loop()
+            results = await loop.run_in_executor(None, executor.process_pending_entries)
+            for result in results:
+                await ws_manager.broadcast({"type": "signal", "text": result.message})
+        except Exception as exc:
+            database.log_error("pending_loop", str(exc))
+
+
+async def _automation_loop():
+    """Apply breakeven, trailing stop, and partial closes every 5 s."""
+    while True:
+        await asyncio.sleep(5)
+        try:
+            if not mt5.connected:
+                continue
+            loop = asyncio.get_event_loop()
+
+            # Partial closes
+            partial_results = await loop.run_in_executor(
+                None, lambda: executor.process_partial_closes(mt5)
+            )
+            for result in partial_results:
+                await ws_manager.broadcast({"type": "signal", "text": result.message})
+
+            # Breakeven + trailing stop
+            risk = svc.all_risk_settings()
+            open_positions = await loop.run_in_executor(None, mt5.open_positions)
+
+            for position in open_positions:
+                ticket = int(position.get("ticket", 0))
+                open_price = float(position.get("price_open", 0.0))
+                current = float(position.get("price_current", 0.0))
+                sl = float(position.get("sl", 0.0))
+                tp = float(position.get("tp", 0.0))
+                is_buy = int(position.get("type", 0)) == 0
+                profit_distance = current - open_price if is_buy else open_price - current
+
+                if risk["breakeven_enabled"] and profit_distance >= risk["breakeven_trigger_points"]:
+                    should_move = (is_buy and sl < open_price) or (
+                        (not is_buy) and (sl == 0 or sl > open_price)
+                    )
+                    if should_move:
+                        await loop.run_in_executor(
+                            None,
+                            lambda t=ticket, op=open_price, tp_=tp: mt5.modify_position_sltp(t, op, tp_),
+                        )
+
+                if risk["trailing_enabled"] and profit_distance >= risk["trailing_start_points"]:
+                    dist = risk["trailing_distance_points"]
+                    new_sl = current - dist if is_buy else current + dist
+                    should_trail = (is_buy and new_sl > sl) or (
+                        (not is_buy) and (sl == 0 or new_sl < sl)
+                    )
+                    if should_trail:
+                        await loop.run_in_executor(
+                            None,
+                            lambda t=ticket, ns=new_sl, tp_=tp: mt5.modify_position_sltp(t, ns, tp_),
+                        )
+        except Exception as exc:
+            database.log_error("automation_loop", str(exc))
+
+
+async def _watchdog_loop():
+    """Reconnect MT5/Telegram if they drop; sync MT5 history every 30 s."""
+    while True:
+        await asyncio.sleep(30)
+        try:
+            risk = svc.all_risk_settings()
+            if not risk["watchdog_enabled"]:
+                continue
+
+            loop = asyncio.get_event_loop()
+
+            # Reconnect MT5 if account_info returns None (connection dropped)
+            if mt5.connected and mt5.account_info() is None:
+                mt5.connected = False
+            if not mt5.connected:
+                await loop.run_in_executor(None, mt5.initialize)
+
+            # Restart Telegram if copier should be running but isn't
+            from server.routes.copier import _copier_should_run, _message_callback
+            if _copier_should_run and not telegram.running:
+                ok, message = await loop.run_in_executor(
+                    None, lambda: telegram.start(_message_callback)
+                )
+                await ws_manager.broadcast({"type": "signal", "text": f"Watchdog: {message}"})
+
+            # Sync MT5 history into DB
+            if mt5.connected:
+                profits: dict[int, float] = {}
+                for deal in mt5.history_deals(days=35):
+                    order = deal.get("order")
+                    if order is None:
+                        continue
+                    profit = float(deal.get("profit", 0.0) or 0.0)
+                    profit += float(deal.get("swap", 0.0) or 0.0)
+                    profit += float(deal.get("commission", 0.0) or 0.0)
+                    profits[int(order)] = profits.get(int(order), 0.0) + profit
+                for ticket, profit in profits.items():
+                    database.update_trade_profit(ticket, profit)
+        except Exception as exc:
+            database.log_error("watchdog_loop", str(exc))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Start all background loops
+    pending_task = asyncio.create_task(_pending_loop())
+    automation_task = asyncio.create_task(_automation_loop())
+    watchdog_task = asyncio.create_task(_watchdog_loop())
     yield
+    # Graceful shutdown
+    pending_task.cancel()
+    automation_task.cancel()
+    watchdog_task.cancel()
     telegram.stop()
     mt5.shutdown()
 
