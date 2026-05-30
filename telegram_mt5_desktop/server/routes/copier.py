@@ -1,6 +1,5 @@
 # server/routes/copier.py
 import asyncio
-import threading
 from fastapi import APIRouter
 from server.deps import mt5, telegram, executor, database
 from server.ws_manager import ws_manager
@@ -12,10 +11,15 @@ _copier_should_run = False
 def _message_callback(raw_text: str, channel, message_id):
     try:
         result = executor.handle_message(raw_text, channel, message_id)
-        threading.Thread(
-            target=lambda: asyncio.run(ws_manager.broadcast({"type": "signal", "text": result.message})),
-            daemon=True,
-        ).start()
+        if result and result.message:
+            try:
+                loop = asyncio.get_event_loop()
+                asyncio.run_coroutine_threadsafe(
+                    ws_manager.broadcast({"type": "signal", "text": result.message}),
+                    loop,
+                )
+            except RuntimeError:
+                pass  # no running loop (e.g. during shutdown)
     except Exception as exc:
         database.log_error("message_handler", str(exc))
 
@@ -29,7 +33,7 @@ def get_status():
         "mt5_error": mt5.last_error,
         "telegram_running": telegram.running,
         "telegram_error": telegram.last_error,
-        "copier_running": telegram.running,
+        "copier_running": _copier_should_run,
         "account": account,
         "open_positions": open_count,
         "todays_trades": database.todays_executed_trades_count(),
