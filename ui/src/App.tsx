@@ -1,6 +1,7 @@
 import { Routes, Route } from "react-router-dom";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Header } from "@/components/layout/Header";
+import Dashboard from "@/pages/Dashboard";
 
 function PlaceholderPage({ name }: { name: string }) {
   return (
@@ -18,7 +19,7 @@ export default function App() {
         <Header />
         <main className="flex-1 overflow-y-auto p-6">
           <Routes>
-            <Route path="/"          element={<PlaceholderPage name="Dashboard" />} />
+            <Route path="/"          element={<Dashboard />} />
             <Route path="/channels"  element={<PlaceholderPage name="Channels" />} />
             <Route path="/risk"      element={<PlaceholderPage name="Risk Settings" />} />
             <Route path="/signals"   element={<PlaceholderPage name="Signal Log" />} />
