@@ -1,0 +1,622 @@
+import sqlite3
+import threading
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Iterable, Optional
+
+
+class Database:
+    def __init__(self, db_path: Path):
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self.initialize()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def initialize(self) -> None:
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS channels (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    identifier TEXT NOT NULL UNIQUE,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    lot_override REAL,
+                    max_trades_per_signal INTEGER NOT NULL DEFAULT 0,
+                    pending_expiry_minutes INTEGER NOT NULL DEFAULT 240,
+                    tp_mode TEXT NOT NULL DEFAULT 'all',
+                    lot_mode TEXT NOT NULL DEFAULT 'same_per_tp',
+                    execution_mode TEXT NOT NULL DEFAULT 'multi_order',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS signals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    telegram_channel TEXT,
+                    telegram_message_id INTEGER,
+                    raw_text TEXT NOT NULL,
+                    parsed_signal TEXT,
+                    live_price REAL,
+                    validation_result TEXT,
+                    mt5_retcode INTEGER,
+                    order_ticket INTEGER,
+                    error_reason TEXT,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(telegram_channel, telegram_message_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS trades (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    signal_id INTEGER,
+                    symbol TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    lot REAL NOT NULL,
+                    entry REAL,
+                    sl REAL,
+                    tp REAL,
+                    mt5_retcode INTEGER,
+                    order_ticket INTEGER,
+                    status TEXT NOT NULL,
+                    profit REAL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS errors (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    context TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS symbol_mappings (
+                    telegram_symbol TEXT PRIMARY KEY,
+                    mt5_symbol TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS news_windows (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    starts_at TEXT NOT NULL,
+                    ends_at TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1
+                );
+                """
+            )
+            self._ensure_schema_columns(cur)
+            self._conn.commit()
+
+    def _ensure_schema_columns(self, cur: sqlite3.Cursor) -> None:
+        self._add_column(cur, "channels", "lot_override", "REAL")
+        self._add_column(
+            cur,
+            "channels",
+            "max_trades_per_signal",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        self._add_column(
+            cur,
+            "channels",
+            "pending_expiry_minutes",
+            "INTEGER NOT NULL DEFAULT 240",
+        )
+        self._add_column(cur, "channels", "tp_mode", "TEXT NOT NULL DEFAULT 'all'")
+        self._add_column(
+            cur,
+            "channels",
+            "lot_mode",
+            "TEXT NOT NULL DEFAULT 'same_per_tp'",
+        )
+        self._add_column(
+            cur,
+            "channels",
+            "execution_mode",
+            "TEXT NOT NULL DEFAULT 'multi_order'",
+        )
+
+    def _add_column(self, cur: sqlite3.Cursor, table: str, column: str, definition: str) -> None:
+        columns = [
+            row["name"]
+            for row in cur.execute(f"PRAGMA table_info({table})").fetchall()
+        ]
+        if column not in columns:
+            cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+    def get_setting(self, key: str) -> Optional[str]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ).fetchone()
+            return row["value"] if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO settings(key, value) VALUES(?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (key, value),
+            )
+            self._conn.commit()
+
+    def add_channel(self, identifier: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO channels(identifier, enabled) VALUES(?, 1)
+                ON CONFLICT(identifier) DO UPDATE SET enabled = 1
+                """,
+                (identifier.strip(),),
+            )
+            self._conn.commit()
+
+    def remove_channel(self, channel_id: int) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
+            self._conn.commit()
+
+    def set_channel_enabled(self, channel_id: int, enabled: bool) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE channels SET enabled = ? WHERE id = ?",
+                (1 if enabled else 0, channel_id),
+            )
+            self._conn.commit()
+
+    def update_channel_profile(
+        self,
+        channel_id: int,
+        lot_override: float | None,
+        max_trades_per_signal: int,
+        pending_expiry_minutes: int,
+        tp_mode: str,
+        lot_mode: str,
+        execution_mode: str = "multi_order",
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE channels
+                SET lot_override = ?, max_trades_per_signal = ?,
+                    pending_expiry_minutes = ?, tp_mode = ?, lot_mode = ?,
+                    execution_mode = ?
+                WHERE id = ?
+                """,
+                (
+                    lot_override,
+                    max_trades_per_signal,
+                    pending_expiry_minutes,
+                    tp_mode,
+                    lot_mode,
+                    execution_mode,
+                    channel_id,
+                ),
+            )
+            self._conn.commit()
+
+    def list_channels(self, enabled_only: bool = False) -> list[sqlite3.Row]:
+        sql = """
+            SELECT id, identifier, enabled, lot_override, max_trades_per_signal,
+                   pending_expiry_minutes, tp_mode, lot_mode
+                   , execution_mode
+            FROM channels
+        """
+        params: Iterable = ()
+        if enabled_only:
+            sql += " WHERE enabled = 1"
+        sql += " ORDER BY identifier"
+        with self._lock:
+            return list(self._conn.execute(sql, params).fetchall())
+
+    def get_channel_profile(self, identifier: str | None) -> sqlite3.Row | None:
+        if not identifier:
+            return None
+        normalized = identifier.strip()
+        variants = {normalized, normalized.lstrip("@"), f"@{normalized.lstrip('@')}"}
+        placeholders = ",".join("?" for _ in variants)
+        with self._lock:
+            return self._conn.execute(
+                f"""
+                SELECT id, identifier, enabled, lot_override, max_trades_per_signal,
+                       pending_expiry_minutes, tp_mode, lot_mode
+                       , execution_mode
+                FROM channels
+                WHERE identifier IN ({placeholders})
+                LIMIT 1
+                """,
+                tuple(variants),
+            ).fetchone()
+
+    def is_duplicate_signal(self, channel: str | None, message_id: int | None) -> bool:
+        if not channel or message_id is None:
+            return False
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT id FROM signals
+                WHERE telegram_channel = ? AND telegram_message_id = ?
+                """,
+                (channel, message_id),
+            ).fetchone()
+            return row is not None
+
+    def get_signal_by_message(
+        self, channel: str | None, message_id: int | None
+    ) -> sqlite3.Row | None:
+        if not channel or message_id is None:
+            return None
+        with self._lock:
+            return self._conn.execute(
+                """
+                SELECT * FROM signals
+                WHERE telegram_channel = ? AND telegram_message_id = ?
+                """,
+                (channel, message_id),
+            ).fetchone()
+
+    def get_signal(self, signal_id: int) -> sqlite3.Row | None:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT * FROM signals WHERE id = ?",
+                (signal_id,),
+            ).fetchone()
+
+    def is_duplicate_text_recent(self, raw_text: str, minutes: int = 180) -> bool:
+        cutoff = (datetime.now() - timedelta(minutes=minutes)).isoformat(sep=" ")
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT id FROM signals
+                WHERE raw_text = ? AND created_at >= ?
+                LIMIT 1
+                """,
+                (raw_text, cutoff),
+            ).fetchone()
+            return row is not None
+
+    def update_signal_raw_parse(
+        self,
+        signal_id: int,
+        raw_text: str,
+        parsed_signal: str,
+        validation_result: str = "Pending validation",
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE signals
+                SET raw_text = ?, parsed_signal = ?, validation_result = ?,
+                    error_reason = NULL, status = 'pending'
+                WHERE id = ?
+                """,
+                (raw_text, parsed_signal, validation_result, signal_id),
+            )
+            self._conn.commit()
+
+    def log_signal(
+        self,
+        telegram_channel: str | None,
+        telegram_message_id: int | None,
+        raw_text: str,
+        parsed_signal: str | None,
+        live_price: float | None,
+        validation_result: str | None,
+        mt5_retcode: int | None,
+        order_ticket: int | None,
+        error_reason: str | None,
+        status: str,
+    ) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT OR IGNORE INTO signals(
+                    telegram_channel, telegram_message_id, raw_text, parsed_signal,
+                    live_price, validation_result, mt5_retcode, order_ticket,
+                    error_reason, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    telegram_channel,
+                    telegram_message_id,
+                    raw_text,
+                    parsed_signal,
+                    live_price,
+                    validation_result,
+                    mt5_retcode,
+                    order_ticket,
+                    error_reason,
+                    status,
+                ),
+            )
+            self._conn.commit()
+            return cur.lastrowid
+
+    def update_signal_result(
+        self,
+        signal_id: int,
+        live_price: float | None,
+        validation_result: str,
+        mt5_retcode: int | None,
+        order_ticket: int | None,
+        error_reason: str | None,
+        status: str,
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE signals
+                SET live_price = ?, validation_result = ?, mt5_retcode = ?,
+                    order_ticket = ?, error_reason = ?, status = ?
+                WHERE id = ?
+                """,
+                (
+                    live_price,
+                    validation_result,
+                    mt5_retcode,
+                    order_ticket,
+                    error_reason,
+                    status,
+                    signal_id,
+                ),
+            )
+            self._conn.commit()
+
+    def log_trade(
+        self,
+        signal_id: int | None,
+        symbol: str,
+        direction: str,
+        lot: float,
+        entry: float | None,
+        sl: float,
+        tp: float,
+        mt5_retcode: int | None,
+        order_ticket: int | None,
+        status: str,
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO trades(
+                    signal_id, symbol, direction, lot, entry, sl, tp,
+                    mt5_retcode, order_ticket, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    signal_id,
+                    symbol,
+                    direction,
+                    lot,
+                    entry,
+                    sl,
+                    tp,
+                    mt5_retcode,
+                    order_ticket,
+                    status,
+                ),
+            )
+            self._conn.commit()
+
+    def log_error(self, context: str, message: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO errors(context, message) VALUES(?, ?)",
+                (context, message),
+            )
+            self._conn.commit()
+
+    def cancel_pending_signal(self, signal_id: int, reason: str = "Cancelled by user") -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE signals
+                SET status = 'cancelled', error_reason = ?, validation_result = ?
+                WHERE id = ? AND status = 'pending_entry'
+                """,
+                (reason, reason, signal_id),
+            )
+            self._conn.commit()
+
+    def pending_signals(self) -> list[sqlite3.Row]:
+        with self._lock:
+            return list(
+                self._conn.execute(
+                    """
+                    SELECT * FROM signals
+                    WHERE status = 'pending_entry'
+                    ORDER BY created_at DESC, id DESC
+                    """
+                ).fetchall()
+            )
+
+    def recent_signals(self, limit: int = 200) -> list[sqlite3.Row]:
+        with self._lock:
+            return list(
+                self._conn.execute(
+                    """
+                    SELECT * FROM signals
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            )
+
+    def todays_executed_trades_count(self) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT COUNT(*) AS count
+                FROM trades
+                WHERE DATE(created_at) = ? AND status IN ('success', 'partial_success')
+                """,
+                (date.today().isoformat(),),
+            ).fetchone()
+            return int(row["count"] or 0)
+
+    def todays_local_pnl(self) -> float:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT COALESCE(SUM(profit), 0) AS pnl
+                FROM trades
+                WHERE DATE(created_at) = ?
+                """,
+                (date.today().isoformat(),),
+            ).fetchone()
+            return float(row["pnl"] or 0.0)
+
+    def stats_since(self, start_date: date) -> dict:
+        with self._lock:
+            trades = self._conn.execute(
+                """
+                SELECT COUNT(*) AS trade_count,
+                       COALESCE(SUM(profit), 0) AS pnl,
+                       SUM(CASE WHEN profit > 0 THEN 1 ELSE 0 END) AS wins,
+                       SUM(CASE WHEN profit < 0 THEN 1 ELSE 0 END) AS losses
+                FROM trades
+                WHERE DATE(created_at) >= ?
+                """,
+                (start_date.isoformat(),),
+            ).fetchone()
+            signals = self._conn.execute(
+                """
+                SELECT status, COUNT(*) AS count
+                FROM signals
+                WHERE DATE(created_at) >= ?
+                GROUP BY status
+                """,
+                (start_date.isoformat(),),
+            ).fetchall()
+            by_status = {row["status"]: int(row["count"]) for row in signals}
+            trade_count = int(trades["trade_count"] or 0)
+            wins = int(trades["wins"] or 0)
+            losses = int(trades["losses"] or 0)
+            closed = wins + losses
+            return {
+                "trade_count": trade_count,
+                "pnl": float(trades["pnl"] or 0.0),
+                "wins": wins,
+                "losses": losses,
+                "win_rate": (wins / closed * 100.0) if closed else 0.0,
+                "executed": by_status.get("success", 0) + by_status.get("partial_success", 0),
+                "waiting": by_status.get("pending_entry", 0),
+                "failed": by_status.get("failed", 0),
+                "cancelled": by_status.get("cancelled", 0),
+            }
+
+    def channel_performance(self, start_date: date) -> list[sqlite3.Row]:
+        with self._lock:
+            return list(
+                self._conn.execute(
+                    """
+                    SELECT s.telegram_channel AS channel,
+                           COUNT(DISTINCT s.id) AS signals,
+                           COALESCE(SUM(t.profit), 0) AS pnl,
+                           SUM(CASE WHEN s.status IN ('success', 'partial_success') THEN 1 ELSE 0 END) AS executed,
+                           SUM(CASE WHEN s.status = 'pending_entry' THEN 1 ELSE 0 END) AS waiting,
+                           SUM(CASE WHEN s.status = 'failed' THEN 1 ELSE 0 END) AS failed
+                    FROM signals s
+                    LEFT JOIN trades t ON t.signal_id = s.id
+                    WHERE DATE(s.created_at) >= ?
+                    GROUP BY s.telegram_channel
+                    ORDER BY pnl DESC
+                    """,
+                    (start_date.isoformat(),),
+                ).fetchall()
+            )
+
+    def update_trade_profit(self, ticket: int, profit: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE trades SET profit = ? WHERE order_ticket = ?",
+                (profit, ticket),
+            )
+            self._conn.commit()
+
+    def recent_trades(self, limit: int = 100) -> list[sqlite3.Row]:
+        with self._lock:
+            return list(
+                self._conn.execute(
+                    """
+                    SELECT * FROM trades
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            )
+
+    def set_symbol_mapping(self, telegram_symbol: str, mt5_symbol: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO symbol_mappings(telegram_symbol, mt5_symbol) VALUES(?, ?)
+                ON CONFLICT(telegram_symbol) DO UPDATE SET mt5_symbol = excluded.mt5_symbol
+                """,
+                (telegram_symbol.strip().upper(), mt5_symbol.strip()),
+            )
+            self._conn.commit()
+
+    def delete_symbol_mapping(self, telegram_symbol: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM symbol_mappings WHERE telegram_symbol = ?",
+                (telegram_symbol.strip().upper(),),
+            )
+            self._conn.commit()
+
+    def list_symbol_mappings(self) -> list[sqlite3.Row]:
+        with self._lock:
+            return list(
+                self._conn.execute(
+                    "SELECT telegram_symbol, mt5_symbol FROM symbol_mappings ORDER BY telegram_symbol"
+                ).fetchall()
+            )
+
+    def mapped_symbol(self, telegram_symbol: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT mt5_symbol FROM symbol_mappings WHERE telegram_symbol = ?",
+                (telegram_symbol.strip().upper(),),
+            ).fetchone()
+            return row["mt5_symbol"] if row else None
+
+    def add_news_window(self, title: str, starts_at: str, ends_at: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO news_windows(title, starts_at, ends_at, enabled) VALUES(?, ?, ?, 1)",
+                (title, starts_at, ends_at),
+            )
+            self._conn.commit()
+
+    def delete_news_window(self, news_id: int) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM news_windows WHERE id = ?", (news_id,))
+            self._conn.commit()
+
+    def list_news_windows(self, enabled_only: bool = False) -> list[sqlite3.Row]:
+        sql = "SELECT id, title, starts_at, ends_at, enabled FROM news_windows"
+        if enabled_only:
+            sql += " WHERE enabled = 1"
+        sql += " ORDER BY starts_at DESC"
+        with self._lock:
+            return list(self._conn.execute(sql).fetchall())
+
+    def export_signals_and_trades(self) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
+        with self._lock:
+            signals = list(self._conn.execute("SELECT * FROM signals ORDER BY id").fetchall())
+            trades = list(self._conn.execute("SELECT * FROM trades ORDER BY id").fetchall())
+            return signals, trades

@@ -1,0 +1,481 @@
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import threading
+
+from app.models.trade_result import TradeResult
+
+
+@dataclass
+class PendingSignal:
+    signal_id: int
+    signal: object
+    created_at: datetime = field(default_factory=datetime.now)
+    expires_at: datetime | None = None
+
+
+class TradeExecutor:
+    PENDING_ENTRY_TTL = timedelta(hours=4)
+    IGNORE_TEXT_MARKERS = (
+        "running",
+        "closed",
+        "cancel",
+        "hit sl",
+        "hit tp",
+        "take profit hit",
+    )
+
+    def __init__(self, parser, risk_manager, mt5_service, database):
+        self.parser = parser
+        self.risk = risk_manager
+        self.mt5 = mt5_service
+        self.database = database
+        self._pending_entry_signals: dict[tuple[str | None, int | None], PendingSignal] = {}
+        self._partial_close_plans: dict[int, dict] = {}
+        self._lock = threading.Lock()
+
+    def handle_message(self, raw_text: str, channel: str | None, message_id: int | None):
+        confidence_reason = self._confidence_reject_reason(raw_text)
+        if confidence_reason:
+            signal_id = self.database.log_signal(
+                channel,
+                message_id,
+                raw_text,
+                None,
+                None,
+                "Signal confidence rejected",
+                None,
+                None,
+                confidence_reason,
+                "failed",
+            )
+            return TradeResult(False, confidence_reason, raw_result=f"signal_id={signal_id}")
+
+        if self.database.is_duplicate_signal(channel, message_id):
+            revived = self._revive_pending_entry(raw_text, channel, message_id)
+            if revived:
+                return revived
+            return TradeResult(False, "Duplicate Telegram message ignored")
+
+        if self.database.is_duplicate_text_recent(raw_text):
+            signal_id = self.database.log_signal(
+                channel,
+                message_id,
+                raw_text,
+                None,
+                None,
+                "Duplicate signal text rejected",
+                None,
+                None,
+                "Duplicate signal text seen recently",
+                "failed",
+            )
+            return TradeResult(False, "Duplicate signal text seen recently", raw_result=f"signal_id={signal_id}")
+
+        try:
+            signal = self.parser.parse(raw_text, channel, message_id)
+        except ValueError as exc:
+            signal_id = self.database.log_signal(
+                channel,
+                message_id,
+                raw_text,
+                None,
+                None,
+                "Parse failed",
+                None,
+                None,
+                str(exc),
+                "failed",
+            )
+            return TradeResult(False, str(exc), raw_result=f"signal_id={signal_id}")
+
+        self._apply_symbol_mapping(signal)
+
+        signal_id = self.database.log_signal(
+            channel,
+            message_id,
+            raw_text,
+            signal.summary(),
+            None,
+            "Pending validation",
+            None,
+            None,
+            None,
+            "pending",
+        )
+
+        return self._validate_and_execute(signal_id, signal)
+
+    def _revive_pending_entry(
+        self, raw_text: str, channel: str | None, message_id: int | None
+    ) -> TradeResult | None:
+        existing = self.database.get_signal_by_message(channel, message_id)
+        if not existing:
+            return None
+        reason = f"{existing['validation_result'] or ''} {existing['error_reason'] or ''}"
+        if existing["status"] not in {"failed", "pending_entry"}:
+            return None
+        if "outside message entry range" not in reason:
+            return None
+
+        try:
+            signal = self.parser.parse(raw_text, channel, message_id)
+        except ValueError:
+            return None
+        self._apply_symbol_mapping(signal)
+        self.database.update_signal_raw_parse(int(existing["id"]), raw_text, signal.summary())
+        return self._validate_and_execute(int(existing["id"]), signal)
+
+    def process_pending_entries(self) -> list[TradeResult]:
+        results = []
+        with self._lock:
+            pending_items = list(self._pending_entry_signals.items())
+
+        for key, pending in pending_items:
+            row = self.database.get_signal(pending.signal_id)
+            if not row or row["status"] != "pending_entry":
+                with self._lock:
+                    self._pending_entry_signals.pop(key, None)
+                continue
+
+            expired = (
+                pending.expires_at is not None and datetime.now() >= pending.expires_at
+            ) or datetime.now() - pending.created_at > self.PENDING_ENTRY_TTL
+            if expired:
+                reason = "Pending entry expired after 4 hours"
+                if pending.expires_at is not None:
+                    reason = f"Pending entry expired at {pending.expires_at:%Y-%m-%d %H:%M:%S}"
+                self.database.update_signal_result(
+                    pending.signal_id,
+                    None,
+                    reason,
+                    None,
+                    None,
+                    reason,
+                    "failed",
+                )
+                with self._lock:
+                    self._pending_entry_signals.pop(key, None)
+                results.append(TradeResult(False, reason))
+                continue
+
+            result = self._validate_and_execute(
+                pending.signal_id,
+                pending.signal,
+                allow_pending=False,
+            )
+            if result.success or result.message != "Still waiting for entry range":
+                with self._lock:
+                    self._pending_entry_signals.pop(key, None)
+                results.append(result)
+
+        return results
+
+    def load_pending_from_database(self) -> int:
+        loaded = 0
+        for row in self.database.pending_signals():
+            try:
+                signal = self.parser.parse(
+                    row["raw_text"],
+                    row["telegram_channel"],
+                    row["telegram_message_id"],
+                )
+            except ValueError:
+                continue
+            profile = self.database.get_channel_profile(signal.source_channel)
+            created_at = datetime.fromisoformat(row["created_at"].replace(" ", "T"))
+            expires_at = created_at + timedelta(minutes=self._pending_expiry_minutes(profile))
+            if datetime.now() >= expires_at:
+                self.database.cancel_pending_signal(int(row["id"]), "Pending entry expired while app was offline")
+                continue
+            key = (signal.source_channel, signal.telegram_message_id)
+            with self._lock:
+                self._pending_entry_signals[key] = PendingSignal(
+                    int(row["id"]),
+                    signal,
+                    created_at=created_at,
+                    expires_at=expires_at,
+                )
+            loaded += 1
+        return loaded
+
+    def _validate_and_execute(self, signal_id: int, signal, allow_pending: bool = True):
+        profile = self.database.get_channel_profile(signal.source_channel)
+        tp_levels = self._tp_levels_for_signal(signal, profile)
+        lot_plan = self._lot_plan(profile, len(tp_levels))
+        risk_settings = self.risk.settings.all_risk_settings()
+
+        if not self.mt5.connected and not self.mt5.initialize():
+            reason = f"MT5 connection failed: {self.mt5.last_error}"
+            self.database.update_signal_result(
+                signal_id, None, "MT5 connection failed", None, None, reason, "failed"
+            )
+            self.database.log_error("mt5_connect", reason)
+            return TradeResult(False, reason)
+
+        tick = self.mt5.symbol_tick(signal.symbol)
+        if not tick:
+            reason = f"No live MT5 tick found for {signal.symbol}"
+            self.database.update_signal_result(
+                signal_id, None, reason, None, None, reason, "failed"
+            )
+            self.database.log_error("symbol_tick", reason)
+            return TradeResult(False, reason)
+
+        live_price = float(tick["ask"] if signal.direction == "BUY" else tick["bid"])
+        validation = self.risk.validate(
+            signal,
+            live_price,
+            order_count=len(tp_levels),
+            lot=max(lot_plan) if lot_plan else None,
+            tick=tick,
+        )
+        if not validation.ok:
+            if validation.code == "entry_range":
+                self.database.update_signal_result(
+                    signal_id,
+                    live_price,
+                    validation.reason,
+                    None,
+                    None,
+                    None,
+                    "pending_entry",
+                )
+                if allow_pending:
+                    key = (signal.source_channel, signal.telegram_message_id)
+                    expires_at = datetime.now() + timedelta(
+                        minutes=self._pending_expiry_minutes(profile)
+                    )
+                    with self._lock:
+                        self._pending_entry_signals[key] = PendingSignal(
+                            signal_id,
+                            signal,
+                            expires_at=expires_at,
+                        )
+                    return TradeResult(
+                        False,
+                        f"Waiting for entry range until {expires_at:%H:%M}: {validation.reason}",
+                        price=live_price,
+                    )
+                return TradeResult(False, "Still waiting for entry range", price=live_price)
+
+            self.database.update_signal_result(
+                signal_id, live_price, validation.reason, None, None, validation.reason, "failed"
+            )
+            return TradeResult(False, validation.reason, price=live_price)
+
+        guard_tick = self.mt5.symbol_tick(signal.symbol)
+        if guard_tick:
+            guard_price = float(guard_tick["ask"] if signal.direction == "BUY" else guard_tick["bid"])
+            if risk_settings["slippage_guard"] > 0 and abs(guard_price - live_price) > risk_settings["slippage_guard"]:
+                reason = (
+                    f"Slippage guard rejected order: price moved from {live_price:g} "
+                    f"to {guard_price:g}"
+                )
+                self.database.update_signal_result(
+                    signal_id, guard_price, reason, None, None, reason, "failed"
+                )
+                return TradeResult(False, reason, price=guard_price)
+            live_price = guard_price
+
+        original_tp_levels = list(tp_levels)
+        execution_mode = profile["execution_mode"] if profile else "multi_order"
+        if risk_settings["partial_close_enabled"]:
+            execution_mode = "partial_close"
+        if execution_mode == "partial_close":
+            tp_levels = [tp_levels[-1]]
+            lot_plan = [sum(lot_plan)]
+
+        order_results = []
+        for tp, lot in zip(tp_levels, lot_plan):
+            result = self.mt5.order_send_market(
+                signal.symbol,
+                signal.direction,
+                lot,
+                signal.sl,
+                tp,
+                live_price,
+            )
+            retcode = result.get("retcode")
+            ticket = result.get("order") or result.get("deal")
+            success = retcode == self.mt5.SUCCESS_RETCODE
+            order_results.append(
+                {
+                    "tp": tp,
+                    "retcode": retcode,
+                    "ticket": ticket,
+                    "success": success,
+                    "comment": result.get("comment"),
+                    "raw": result,
+                }
+            )
+            if execution_mode == "partial_close" and success and ticket and len(original_tp_levels) > 1:
+                with self._lock:
+                    self._partial_close_plans[int(ticket)] = {
+                        "direction": signal.direction,
+                        "levels": original_tp_levels,
+                        "closed": set(),
+                        "initial_lot": lot,
+                    }
+            self.database.log_trade(
+                signal_id,
+                signal.symbol,
+                signal.direction,
+                lot,
+                live_price,
+                signal.sl,
+                tp,
+                retcode,
+                ticket,
+                "success" if success else "failed",
+            )
+
+        success_count = sum(1 for result in order_results if result["success"])
+        failed_results = [result for result in order_results if not result["success"]]
+        all_success = success_count == len(order_results)
+        any_success = success_count > 0
+        retcodes_text = ", ".join(
+            f"TP {result['tp']:g}: {result['retcode']}" for result in order_results
+        )
+        tickets_text = ", ".join(
+            f"TP {result['tp']:g}: {result['ticket']}" for result in order_results
+            if result["ticket"]
+        )
+        if all_success:
+            message = f"Trade success; sent {success_count}/{len(order_results)} TP orders"
+            status = "success"
+            error_reason = None
+        elif any_success:
+            message = f"Partial trade success; sent {success_count}/{len(order_results)} TP orders"
+            status = "partial_success"
+            error_reason = "; ".join(
+                f"TP {result['tp']:g} failed retcode={result['retcode']}: {result['comment']}"
+                for result in failed_results
+            )
+        else:
+            message = f"MT5 order failed for all {len(order_results)} TP orders"
+            status = "failed"
+            error_reason = "; ".join(
+                f"TP {result['tp']:g} failed retcode={result['retcode']}: {result['comment']}"
+                for result in failed_results
+            )
+
+        self.database.update_signal_result(
+            signal_id,
+            live_price,
+            f"{validation.reason}; sent {success_count}/{len(order_results)} TP orders",
+            retcodes_text,
+            tickets_text,
+            error_reason,
+            status,
+        )
+        if not all_success:
+            self.database.log_error("order_send", error_reason or message)
+
+        return TradeResult(
+            any_success,
+            message,
+            retcode=order_results[-1]["retcode"] if order_results else None,
+            ticket=order_results[-1]["ticket"] if order_results else None,
+            price=live_price,
+            raw_result=str([result["raw"] for result in order_results]),
+        )
+
+    def _apply_symbol_mapping(self, signal) -> None:
+        mapped = self.database.mapped_symbol(signal.symbol)
+        if mapped:
+            signal.symbol = mapped
+
+    def _confidence_reject_reason(self, raw_text: str) -> str | None:
+        text = raw_text.lower()
+        if not any(word in text for word in ("buy", "sell")):
+            return "No BUY or SELL text found"
+        for marker in self.IGNORE_TEXT_MARKERS:
+            if marker in text:
+                return f"Ignored signal text containing '{marker}'"
+        return None
+
+    def _tp_levels_for_signal(self, signal, profile) -> list[float]:
+        levels = list(signal.tp_levels or [signal.tp])
+        tp_mode = profile["tp_mode"] if profile else "all"
+        max_trades = int(profile["max_trades_per_signal"] or 0) if profile else 0
+
+        if tp_mode == "tp1":
+            levels = levels[:1]
+        if max_trades > 0:
+            levels = levels[:max_trades]
+        return levels or [signal.tp]
+
+    def _lot_plan(self, profile, order_count: int) -> list[float]:
+        risk = self.risk.settings.all_risk_settings()
+        base_lot = float(profile["lot_override"] or risk["default_lot"]) if profile else risk["default_lot"]
+        lot_mode = profile["lot_mode"] if profile else "same_per_tp"
+
+        if order_count <= 0:
+            return []
+        if lot_mode == "split_total":
+            split_lot = max(round(base_lot / order_count, 2), 0.01)
+            return [split_lot for _ in range(order_count)]
+        return [base_lot for _ in range(order_count)]
+
+    def _pending_expiry_minutes(self, profile) -> int:
+        risk = self.risk.settings.all_risk_settings()
+        if profile and int(profile["pending_expiry_minutes"] or 0) > 0:
+            return int(profile["pending_expiry_minutes"])
+        return int(risk["pending_expiry_minutes"])
+
+    def process_partial_closes(self, mt5_service) -> list[TradeResult]:
+        results = []
+        with self._lock:
+            plans = dict(self._partial_close_plans)
+        if not plans:
+            return results
+
+        positions = {int(position["ticket"]): position for position in mt5_service.open_positions()}
+        for ticket, plan in plans.items():
+            position = positions.get(ticket)
+            if not position:
+                with self._lock:
+                    self._partial_close_plans.pop(ticket, None)
+                continue
+            current = float(position.get("price_current", 0.0))
+            volume = float(position.get("volume", 0.0))
+            remaining_levels = [
+                level for index, level in enumerate(plan["levels"]) if index not in plan["closed"]
+            ]
+            if not remaining_levels:
+                with self._lock:
+                    self._partial_close_plans.pop(ticket, None)
+                continue
+
+            for index, level in enumerate(plan["levels"]):
+                if index in plan["closed"]:
+                    continue
+                reached = (
+                    plan["direction"] == "BUY" and current >= level
+                ) or (
+                    plan["direction"] == "SELL" and current <= level
+                )
+                if not reached:
+                    continue
+                remaining_count = max(len(remaining_levels), 1)
+                close_volume = round(volume / remaining_count, 2)
+                if close_volume <= 0:
+                    continue
+                result = mt5_service.close_position_volume(ticket, close_volume)
+                success = result.get("retcode") == mt5_service.SUCCESS_RETCODE
+                if success:
+                    plan["closed"].add(index)
+                    results.append(
+                        TradeResult(True, f"Partial close ticket {ticket} at TP {level:g}")
+                    )
+                else:
+                    results.append(
+                        TradeResult(False, f"Partial close failed ticket {ticket}: {result.get('comment')}")
+                    )
+                break
+            with self._lock:
+                if len(plan["closed"]) >= len(plan["levels"]):
+                    self._partial_close_plans.pop(ticket, None)
+                else:
+                    self._partial_close_plans[ticket] = plan
+        return results

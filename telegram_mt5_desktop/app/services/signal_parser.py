@@ -1,0 +1,90 @@
+import re
+
+from app.models.signal import Signal
+from app.utils.symbol_normalizer import normalize_symbol
+
+
+class SignalParser:
+    DIRECTION_FIRST_RE = re.compile(r"\b(BUY|SELL)\b\s+([A-Z/]+)", re.IGNORECASE)
+    SYMBOL_FIRST_RE = re.compile(r"\b([A-Z/]+)\b\s+(BUY|SELL)\b", re.IGNORECASE)
+    ENTRY_RANGE_RE = re.compile(
+        r"\bENTRY\b\s*[:=@]?\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)",
+        re.IGNORECASE,
+    )
+    AT_RANGE_RE = re.compile(r"@\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)")
+    SL_RE = re.compile(r"\bSL\b\s*[:=@-]?\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+    TP_RE = re.compile(r"\bTP\d*\b\s*[:=@-]?\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+
+    def parse(
+        self,
+        raw_text: str,
+        source_channel: str | None = None,
+        telegram_message_id: int | None = None,
+    ) -> Signal:
+        text = " ".join(raw_text.strip().split())
+        order_match = self._find_order(text)
+        sl_match = self.SL_RE.search(text)
+        tp_matches = self.TP_RE.findall(text)
+
+        if not order_match:
+            raise ValueError("No BUY or SELL signal found")
+        if not sl_match:
+            raise ValueError("Signal rejected: SL is required")
+        if not tp_matches:
+            raise ValueError("Signal rejected: TP is required")
+
+        direction, symbol = order_match
+        tp_levels = [float(value) for value in tp_matches]
+        entry_range = self._find_entry_range(text)
+
+        return Signal(
+            raw_text=raw_text,
+            direction=direction,
+            symbol=symbol,
+            sl=float(sl_match.group(1)),
+            tp=tp_levels[0],
+            tp_levels=tp_levels,
+            entry_low=entry_range[0] if entry_range else None,
+            entry_high=entry_range[1] if entry_range else None,
+            source_channel=source_channel,
+            telegram_message_id=telegram_message_id,
+        )
+
+    def _find_order(self, text: str) -> tuple[str, str] | None:
+        symbol_first = self.SYMBOL_FIRST_RE.search(text)
+        if symbol_first:
+            return (
+                symbol_first.group(2).upper(),
+                normalize_symbol(symbol_first.group(1)),
+            )
+
+        direction_first = self.DIRECTION_FIRST_RE.search(text)
+        if direction_first:
+            return (
+                direction_first.group(1).upper(),
+                normalize_symbol(direction_first.group(2)),
+            )
+
+        return None
+
+    def _find_entry_range(self, text: str) -> tuple[float, float] | None:
+        match = self.ENTRY_RANGE_RE.search(text) or self.AT_RANGE_RE.search(text)
+        if not match:
+            return None
+
+        first = float(match.group(1))
+        second = self._expand_range_value(match.group(1), match.group(2))
+        return min(first, second), max(first, second)
+
+    @staticmethod
+    def _expand_range_value(first_text: str, second_text: str) -> float:
+        if "." in second_text:
+            return float(second_text)
+
+        first_int = first_text.split(".", 1)[0]
+        second_int = second_text
+        if len(second_int) < len(first_int):
+            prefix = first_int[: -len(second_int)]
+            return float(prefix + second_int)
+
+        return float(second_text)

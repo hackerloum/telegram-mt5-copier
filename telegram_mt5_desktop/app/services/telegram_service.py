@@ -1,0 +1,297 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+import inspect
+import re
+import threading
+import time
+from typing import Callable
+
+try:
+    from telethon import TelegramClient, events
+    from telethon import utils as telethon_utils
+except ImportError:  # pragma: no cover - depends on local install
+    TelegramClient = None
+    events = None
+    telethon_utils = None
+
+
+class TelegramService:
+    def __init__(self, api_id, api_hash, session_name: str, database):
+        self.api_id = api_id
+        self.api_hash = api_hash
+        self.session_name = session_name
+        self.database = database
+        self.client = None
+        self.loop = None
+        self.thread = None
+        self.running = False
+        self.ready = False
+        self.last_error = ""
+        self.startup_message = ""
+        self.seen_message_keys: set[tuple[int, int]] = set()
+
+    async def _disconnect_client(self):
+        if not self.client:
+            return
+        result = self.client.disconnect()
+        if inspect.isawaitable(result):
+            await result
+
+    def has_credentials(self) -> bool:
+        return bool(self.api_id and self.api_hash)
+
+    async def _connect(self):
+        if TelegramClient is None:
+            raise RuntimeError("Telethon package is not installed")
+        if not self.has_credentials():
+            raise RuntimeError("Telegram API ID and API hash are required in .env")
+        self.client = TelegramClient(self.session_name, self.api_id, self.api_hash)
+        await self.client.start()
+        return await self.client.is_user_authorized()
+
+    def test_connection(self) -> tuple[bool, str]:
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            authorized = loop.run_until_complete(self._connect())
+            loop.run_until_complete(self._disconnect_client())
+            loop.close()
+            return authorized, "Telegram connected"
+        except Exception as exc:
+            self.last_error = str(exc)
+            return False, str(exc)
+
+    def fetch_recent_messages(self, channel: str, limit: int = 25) -> list[dict]:
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            return loop.run_until_complete(self._fetch_recent_messages(channel, limit))
+        except Exception as exc:
+            self.last_error = str(exc)
+            self.database.log_error("telegram_replay", str(exc))
+            return []
+        finally:
+            try:
+                loop.close()
+            except Exception:
+                pass
+
+    async def _fetch_recent_messages(self, channel: str, limit: int) -> list[dict]:
+        await self._connect()
+        try:
+            entity = await self.client.get_entity(self._normalize_channel_identifier(channel))
+            messages = await self.client.get_messages(entity, limit=limit)
+            return [
+                {"id": message.id, "text": message.raw_text or "", "date": str(message.date)}
+                for message in messages
+                if message and (message.raw_text or "").strip()
+            ]
+        finally:
+            await self._disconnect_client()
+
+    def start(self, message_callback: Callable[[str, str | None, int | None], None]) -> tuple[bool, str]:
+        if self.running:
+            return True, "Telegram listener already running"
+        if not self.has_credentials():
+            return False, "Telegram API ID and API hash are required in .env"
+
+        channels = [
+            self._normalize_channel_identifier(row["identifier"])
+            for row in self.database.list_channels(enabled_only=True)
+        ]
+        if not channels:
+            return False, "Add and enable at least one Telegram channel"
+
+        self.running = True
+        self.ready = False
+        self.last_error = ""
+        self.startup_message = "Starting Telegram listener"
+        self.seen_message_keys = set()
+        self.thread = threading.Thread(
+            target=self._thread_main,
+            args=(channels, message_callback),
+            daemon=True,
+        )
+        self.thread.start()
+
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if self.ready:
+                return True, self.startup_message or "Telegram listener started"
+            if not self.running:
+                return False, self.last_error or "Telegram listener stopped during startup"
+            time.sleep(0.1)
+
+        return False, "Telegram listener did not finish startup within 15 seconds"
+
+    def stop(self) -> None:
+        self.running = False
+        self.ready = False
+        if self.loop and self.client:
+            asyncio.run_coroutine_threadsafe(self._disconnect_client(), self.loop)
+
+    def _thread_main(self, channels, message_callback):
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_until_complete(self._listen(channels, message_callback))
+
+    async def _listen(self, channels, message_callback):
+        try:
+            await self._connect()
+            monitored = await self._resolve_channels(channels)
+            if not monitored:
+                raise RuntimeError(
+                    "No enabled Telegram channels could be resolved. Check channel usernames and make sure your Telegram account has access."
+                )
+            names = ", ".join(sorted(monitored.values()))
+            self.startup_message = f"Telegram listener watching {names}"
+            self.ready = True
+
+            @self.client.on(events.NewMessage())
+            async def handler(event):
+                peer_ids = await self._event_peer_ids(event)
+                matched_id = next((peer_id for peer_id in peer_ids if peer_id in monitored), None)
+                if matched_id is None:
+                    return
+                text = event.raw_text or ""
+                if not text.strip():
+                    return
+                self._dispatch_once(matched_id, event.message.id, text, monitored[matched_id], message_callback)
+
+            @self.client.on(events.MessageEdited())
+            async def edited_handler(event):
+                peer_ids = await self._event_peer_ids(event)
+                matched_id = next((peer_id for peer_id in peer_ids if peer_id in monitored), None)
+                if matched_id is None:
+                    return
+                text = event.raw_text or ""
+                if not text.strip():
+                    return
+                message_callback(text, monitored[matched_id], event.message.id)
+
+            catchup_since = datetime.now(timezone.utc) - timedelta(minutes=15)
+            next_poll = 0.0
+            while self.running:
+                if time.monotonic() >= next_poll:
+                    await self._poll_recent_messages(monitored, catchup_since, message_callback)
+                    next_poll = time.monotonic() + 5
+                await asyncio.sleep(0.5)
+        except Exception as exc:
+            self.last_error = str(exc)
+            self.database.log_error("telegram_listener", str(exc))
+        finally:
+            self.ready = False
+            await self._disconnect_client()
+            self.running = False
+
+    async def _resolve_channels(self, channels: list[str]) -> dict[int, str]:
+        monitored: dict[int, str] = {}
+        for identifier in channels:
+            try:
+                entity = await self.client.get_entity(identifier)
+                peer_id = telethon_utils.get_peer_id(entity)
+                raw_id = getattr(entity, "id", None)
+                label = self._entity_label(entity, identifier)
+                monitored[peer_id] = label
+                if raw_id is not None:
+                    monitored[int(raw_id)] = label
+                    monitored[int(f"-100{raw_id}")] = label
+                self.database.log_signal(
+                    label,
+                    None,
+                    f"Telegram listener watching {label}",
+                    None,
+                    None,
+                    "Telegram channel resolved",
+                    None,
+                    None,
+                    None,
+                    "info",
+                )
+            except Exception as exc:
+                message = f"Could not resolve Telegram channel '{identifier}': {exc}"
+                self.database.log_error("telegram_channel", message)
+                self.database.log_signal(
+                    identifier,
+                    None,
+                    message,
+                    None,
+                    None,
+                    "Telegram channel setup failed",
+                    None,
+                    None,
+                    message,
+                    "failed",
+                )
+        return monitored
+
+    async def _poll_recent_messages(self, monitored: dict[int, str], since: datetime, message_callback):
+        unique_channels = {}
+        for peer_id, label in monitored.items():
+            if peer_id < 0:
+                unique_channels[label] = peer_id
+
+        for label, peer_id in unique_channels.items():
+            try:
+                entity = await self.client.get_entity(peer_id)
+                messages = await self.client.get_messages(entity, limit=5)
+                for message in reversed(messages):
+                    if not message or not message.raw_text:
+                        continue
+                    if message.date and message.date < since:
+                        continue
+                    self._dispatch_once(
+                        peer_id,
+                        message.id,
+                        message.raw_text,
+                        label,
+                        message_callback,
+                    )
+            except Exception as exc:
+                self.database.log_error(
+                    "telegram_poll",
+                    f"Could not poll recent messages for {label}: {exc}",
+                )
+
+    def _dispatch_once(self, peer_id: int, message_id: int, text: str, label: str, message_callback):
+        key = (peer_id, message_id)
+        if key in self.seen_message_keys:
+            return
+        self.seen_message_keys.add(key)
+        message_callback(text, label, message_id)
+
+    async def _event_peer_ids(self, event) -> set[int]:
+        ids = set()
+        for value in (getattr(event, "chat_id", None), getattr(event.message, "peer_id", None)):
+            if isinstance(value, int):
+                ids.add(value)
+        try:
+            chat = await event.get_chat()
+            raw_id = getattr(chat, "id", None)
+            if raw_id is not None:
+                ids.add(int(raw_id))
+                ids.add(int(f"-100{raw_id}"))
+                ids.add(telethon_utils.get_peer_id(chat))
+        except Exception:
+            pass
+        return ids
+
+    @staticmethod
+    def _normalize_channel_identifier(identifier: str) -> str:
+        value = identifier.strip()
+        match = re.search(r"(?:https?://)?t\.me/([^/?\s]+)", value, re.IGNORECASE)
+        if match:
+            value = match.group(1)
+        if value and not value.startswith("@") and not value.lstrip("-").isdigit():
+            value = f"@{value}"
+        return value
+
+    @staticmethod
+    def _entity_label(entity, fallback: str) -> str:
+        username = getattr(entity, "username", None)
+        if username:
+            return f"@{username}"
+        title = getattr(entity, "title", None)
+        if title:
+            return title
+        return fallback

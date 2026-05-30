@@ -1,0 +1,12 @@
+.env
+*.session
+__pycache__/
+*.py[cod]
+.venv/
+data/
+dist/
+build/
+node_modules/
+.vercel/
+.server*.log
+.qa-screenshots/

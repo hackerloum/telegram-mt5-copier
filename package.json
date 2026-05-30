@@ -1,0 +1,10 @@
+{
+  "name": "telegram-mt5-copier-landing",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Static landing page for Telegram to MT5 Copier.",
+  "scripts": {
+    "dev": "npx serve .",
+    "start": "npx serve ."
+  }
+}
