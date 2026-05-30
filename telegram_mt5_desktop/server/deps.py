@@ -12,7 +12,7 @@ from app.services.report_service import ReportService
 from app.services.vps_service import VPSService
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DB_PATH = BASE_DIR / "data" / "copier.db"
+DB_PATH = BASE_DIR / "data" / "copier.sqlite3"
 ENV_PATH = BASE_DIR / ".env"
 
 database = Database(DB_PATH)
