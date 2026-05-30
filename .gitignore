@@ -9,4 +9,5 @@ build/
 node_modules/
 .vercel/
 .server*.log
+.vite*.log
 .qa-screenshots/

@@ -2,9 +2,15 @@
   "name": "telegram-mt5-copier-landing",
   "version": "1.0.0",
   "private": true,
-  "description": "Static landing page for Telegram to MT5 Copier.",
+  "description": "TypeScript landing page for Telegram to MT5 Copier.",
   "scripts": {
-    "dev": "npx serve .",
-    "start": "npx serve ."
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "start": "vite --host 127.0.0.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
   }
 }

@@ -4,21 +4,20 @@ Professional landing page and Windows desktop MVP for a Telegram to MetaTrader 5
 
 ## Website
 
-The landing page is a static site at the repository root:
+The landing page is a TypeScript app:
 
-- `index.html`
+- `src/main.ts`
 - `styles.css`
-- `script.js`
 - `assets/telegram-mt5-copier-hero.png`
 
 ## Vercel Hosting
 
 Recommended Vercel import settings:
 
-- Framework Preset: `Other`
+- Framework Preset: `Vite`
 - Root Directory: `./`
-- Build Command: leave empty
-- Output Directory: leave empty
+- Build Command: `npm run build`
+- Output Directory: `dist`
 
 The repository includes `vercel.json` for clean URLs and long-lived asset caching. It also includes `.vercelignore` so the desktop app source is not uploaded as part of the static website deployment.
 
