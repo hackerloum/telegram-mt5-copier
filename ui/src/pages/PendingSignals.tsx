@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { usePending, useCancelPending } from "@/api/queries";
+import { useState, useEffect } from "react";
+import { usePending, useCancelPending, useSettings } from "@/api/queries";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
@@ -13,10 +13,56 @@ type PendingRow = {
   error_reason: string | null;
 };
 
+function useNow(intervalMs = 1000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
+function ExpiryCountdown({
+  createdAt,
+  expiryMinutes,
+  now,
+}: {
+  createdAt: string;
+  expiryMinutes: number;
+  now: number;
+}) {
+  const created = new Date(createdAt.replace(" ", "T")).getTime();
+  const expiresAt = created + expiryMinutes * 60 * 1000;
+  const remaining = expiresAt - now;
+
+  if (remaining <= 0) {
+    return <span className="text-red-400 text-xs font-mono font-semibold">Expired</span>;
+  }
+
+  const mins = Math.floor(remaining / 60000);
+  const secs = Math.floor((remaining % 60000) / 1000);
+  const color =
+    remaining < 5 * 60 * 1000
+      ? "text-red-400"
+      : remaining < 15 * 60 * 1000
+      ? "text-yellow-400"
+      : "text-green-400";
+
+  return (
+    <span className={`${color} text-xs font-mono tabular-nums`}>
+      {mins}:{secs.toString().padStart(2, "0")}
+    </span>
+  );
+}
+
 export default function PendingSignals() {
   const { data: pending = [] } = usePending();
+  const { data: settings } = useSettings();
   const cancel = useCancelPending();
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const now = useNow(1000);
+
+  const expiryMinutes = Number(settings?.pending_expiry_minutes ?? 240);
 
   return (
     <div className="space-y-4">
@@ -43,7 +89,7 @@ export default function PendingSignals() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40 text-muted-foreground text-xs uppercase tracking-wide">
-                {["Time", "Channel", "Signal", "Waiting reason", "Expires"].map(h => (
+                {["Time", "Channel", "Signal", "Waiting reason", "Expires in"].map(h => (
                   <th key={h} className="px-4 py-2.5 text-left font-semibold">{h}</th>
                 ))}
               </tr>
@@ -55,12 +101,14 @@ export default function PendingSignals() {
                   className={`border-b border-border cursor-pointer transition-colors ${
                     selected.has(row.id) ? "bg-primary/10" : "hover:bg-muted/20"
                   }`}
-                  onClick={() => setSelected(prev => {
-                    const next = new Set(prev);
-                    if (next.has(row.id)) next.delete(row.id);
-                    else next.add(row.id);
-                    return next;
-                  })}
+                  onClick={() =>
+                    setSelected(prev => {
+                      const next = new Set(prev);
+                      if (next.has(row.id)) next.delete(row.id);
+                      else next.add(row.id);
+                      return next;
+                    })
+                  }
                 >
                   <td className="px-4 py-2.5 text-muted-foreground text-xs whitespace-nowrap font-mono">
                     {row.created_at?.slice(5, 19) ?? "—"}
@@ -74,8 +122,16 @@ export default function PendingSignals() {
                   <td className="px-4 py-2.5 text-muted-foreground max-w-xs truncate">
                     {row.validation_result ?? "—"}
                   </td>
-                  <td className="px-4 py-2.5 text-yellow-400 text-xs">
-                    {row.error_reason ?? "—"}
+                  <td className="px-4 py-2.5">
+                    {row.created_at ? (
+                      <ExpiryCountdown
+                        createdAt={row.created_at}
+                        expiryMinutes={expiryMinutes}
+                        now={now}
+                      />
+                    ) : (
+                      "—"
+                    )}
                   </td>
                 </tr>
               ))}
