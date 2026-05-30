@@ -4,6 +4,9 @@ import { Header } from "@/components/layout/Header";
 import Dashboard from "@/pages/Dashboard";
 import Channels from "@/pages/Channels";
 import RiskSettings from "@/pages/RiskSettings";
+import SignalLog from "@/pages/SignalLog";
+import PendingSignals from "@/pages/PendingSignals";
+import Positions from "@/pages/Positions";
 
 function PlaceholderPage({ name }: { name: string }) {
   return (
@@ -24,9 +27,9 @@ export default function App() {
             <Route path="/"          element={<Dashboard />} />
             <Route path="/channels"  element={<Channels />} />
             <Route path="/risk"      element={<RiskSettings />} />
-            <Route path="/signals"   element={<PlaceholderPage name="Signal Log" />} />
-            <Route path="/pending"   element={<PlaceholderPage name="Pending Signals" />} />
-            <Route path="/positions" element={<PlaceholderPage name="Positions" />} />
+            <Route path="/signals"   element={<SignalLog />} />
+            <Route path="/pending"   element={<PendingSignals />} />
+            <Route path="/positions" element={<Positions />} />
             <Route path="/trial"     element={<PlaceholderPage name="Trial Summary" />} />
             <Route path="/replay"    element={<PlaceholderPage name="Replay" />} />
             <Route path="/symbols"   element={<PlaceholderPage name="Symbols" />} />
