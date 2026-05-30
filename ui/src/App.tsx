@@ -1,6 +1,7 @@
 import { Routes, Route } from "react-router-dom";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Header } from "@/components/layout/Header";
+import { Toaster } from "@/components/ui/sonner";
 import Dashboard from "@/pages/Dashboard";
 import Channels from "@/pages/Channels";
 import RiskSettings from "@/pages/RiskSettings";
@@ -35,6 +36,7 @@ export default function App() {
           </Routes>
         </main>
       </div>
+      <Toaster position="bottom-right" theme="dark" richColors />
     </div>
   );
 }

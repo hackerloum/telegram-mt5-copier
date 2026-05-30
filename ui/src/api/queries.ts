@@ -1,5 +1,9 @@
-﻿import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { api } from "./client";
+
+const errMsg = (e: unknown) =>
+  e instanceof Error ? e.message : "Request failed";
 
 // ── Status ────────────────────────────────────────────────────────────
 export const useStatus = () =>
@@ -21,21 +25,32 @@ export const useStartCopier = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.post("/copier/start").then(r => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["status"] }),
+    onSuccess: (d: { ok: boolean; message?: string }) => {
+      qc.invalidateQueries({ queryKey: ["status"] });
+      if (d?.ok) toast.success(d.message ?? "Copier started");
+      else toast.error(d.message ?? "Copier failed to start");
+    },
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 export const useStopCopier = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.post("/copier/stop").then(r => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["status"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["status"] }); toast.info("Copier stopped"); },
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 export const useConnectMT5 = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.post("/mt5/connect").then(r => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["status"] }),
+    onSuccess: (d: { ok: boolean; error?: string }) => {
+      qc.invalidateQueries({ queryKey: ["status"] });
+      if (d?.ok) toast.success("MT5 connected");
+      else toast.error(d?.error ?? "MT5 connection failed");
+    },
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 
@@ -47,6 +62,7 @@ export const useAddChannel = () => {
   return useMutation({
     mutationFn: (identifier: string) => api.post("/channels", { identifier }).then(r => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["channels"] }),
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 export const useRemoveChannel = () => {
@@ -54,6 +70,7 @@ export const useRemoveChannel = () => {
   return useMutation({
     mutationFn: (id: number) => api.delete(`/channels/${id}`).then(r => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["channels"] }),
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 export const useSetChannelEnabled = () => {
@@ -62,13 +79,15 @@ export const useSetChannelEnabled = () => {
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
       api.patch(`/channels/${id}/enabled`, null, { params: { enabled } }).then(r => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["channels"] }),
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 export const useSaveChannelProfiles = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (profiles: unknown[]) => api.put("/channels/profiles", profiles).then(r => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["channels"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["channels"] }); toast.success("Channel profiles saved"); },
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 
@@ -82,6 +101,7 @@ export const useCancelPending = () => {
   return useMutation({
     mutationFn: (id: number) => api.delete(`/signals/pending/${id}`).then(r => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["pending"] }),
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 
@@ -92,21 +112,24 @@ export const useClosePosition = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (ticket: number) => api.post(`/positions/${ticket}/close`).then(r => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["positions"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["positions"] }); toast.success("Position closed"); },
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 export const useCloseAll = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.post("/positions/close-all").then(r => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["positions"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["positions"] }); toast.success("All positions closed"); },
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 export const useBreakeven = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (ticket: number) => api.post(`/positions/${ticket}/breakeven`).then(r => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["positions"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["positions"] }); toast.success("SL moved to breakeven"); },
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 
@@ -117,7 +140,8 @@ export const useSaveSettings = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: Record<string, unknown>) => api.put("/settings", body).then(r => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["settings"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["settings"] }); toast.success("Settings saved"); },
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 
@@ -130,6 +154,7 @@ export const useAddSymbol = () => {
     mutationFn: (body: { telegram_symbol: string; mt5_symbol: string }) =>
       api.post("/symbols", body).then(r => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["symbols"] }),
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 export const useDeleteSymbol = () => {
@@ -137,6 +162,7 @@ export const useDeleteSymbol = () => {
   return useMutation({
     mutationFn: (sym: string) => api.delete(`/symbols/${sym}`).then(r => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["symbols"] }),
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 
@@ -149,6 +175,7 @@ export const useAddNews = () => {
     mutationFn: (body: { title: string; starts_at: string; ends_at: string }) =>
       api.post("/news", body).then(r => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["news"] }),
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 export const useDeleteNews = () => {
@@ -156,6 +183,7 @@ export const useDeleteNews = () => {
   return useMutation({
     mutationFn: (id: number) => api.delete(`/news/${id}`).then(r => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["news"] }),
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
 
@@ -164,12 +192,27 @@ export const useReplay = () =>
   useMutation({
     mutationFn: (body: { channel: string; limit: number }) =>
       api.post("/replay", body).then(r => r.data),
+    onError: (e: unknown) => toast.error(errMsg(e)),
   });
 
 // ── History / Tools ───────────────────────────────────────────────────
 export const useSyncHistory = () =>
-  useMutation({ mutationFn: () => api.post("/history/sync").then(r => r.data) });
+  useMutation({
+    mutationFn: () => api.post("/history/sync").then(r => r.data),
+    onSuccess: (d: { ok: boolean; synced?: number }) =>
+      d?.ok ? toast.success(`Synced ${d.synced ?? 0} trades`) : toast.error("Sync failed"),
+    onError: (e: unknown) => toast.error(errMsg(e)),
+  });
 export const useExportCSV = () =>
-  useMutation({ mutationFn: () => api.post("/tools/export").then(r => r.data) });
+  useMutation({
+    mutationFn: () => api.post("/tools/export").then(r => r.data),
+    onSuccess: (d: { signals_path?: string }) =>
+      toast.success("Exported to " + (d?.signals_path ?? "exports folder")),
+    onError: (e: unknown) => toast.error(errMsg(e)),
+  });
 export const useVPSScript = () =>
-  useMutation({ mutationFn: () => api.post("/tools/vps-script").then(r => r.data) });
+  useMutation({
+    mutationFn: () => api.post("/tools/vps-script").then(r => r.data),
+    onSuccess: (d: { path?: string }) => toast.success("Script created: " + (d?.path ?? "")),
+    onError: (e: unknown) => toast.error(errMsg(e)),
+  });
