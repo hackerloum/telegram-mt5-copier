@@ -1,2 +1,52 @@
 from fastapi import APIRouter
+from pydantic import BaseModel
+from server.deps import database
+
 router = APIRouter()
+
+
+class AddChannel(BaseModel):
+    identifier: str
+
+
+class ProfileUpdate(BaseModel):
+    id: int
+    lot_override: float | None
+    max_trades_per_signal: int
+    pending_expiry_minutes: int
+    tp_mode: str
+    lot_mode: str
+    execution_mode: str
+
+
+@router.get("/channels")
+def list_channels():
+    return [dict(row) for row in database.list_channels()]
+
+
+@router.post("/channels")
+def add_channel(body: AddChannel):
+    database.add_channel(body.identifier)
+    return {"ok": True}
+
+
+@router.delete("/channels/{channel_id}")
+def remove_channel(channel_id: int):
+    database.remove_channel(channel_id)
+    return {"ok": True}
+
+
+@router.patch("/channels/{channel_id}/enabled")
+def set_enabled(channel_id: int, enabled: bool):
+    database.set_channel_enabled(channel_id, enabled)
+    return {"ok": True}
+
+
+@router.put("/channels/profiles")
+def save_profiles(profiles: list[ProfileUpdate]):
+    for p in profiles:
+        database.update_channel_profile(
+            p.id, p.lot_override, p.max_trades_per_signal,
+            p.pending_expiry_minutes, p.tp_mode, p.lot_mode, p.execution_mode,
+        )
+    return {"ok": True}
