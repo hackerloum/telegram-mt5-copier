@@ -77,9 +77,11 @@ if __name__ == "__main__":
         os.environ["COPIER_BASE_DIR"] = str(base_dir)
         _first_run_migration(base_dir)
 
+    # log_config=None prevents uvicorn from touching sys.stdout/stderr
+    # which are None when running as a noconsole PyInstaller bundle.
     uvicorn.run(
         "server.main:app",
         host="127.0.0.1",
         port=8765,
-        log_level="warning",
+        log_config=None,
     )
