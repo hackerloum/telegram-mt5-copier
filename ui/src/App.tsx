@@ -1,18 +1,31 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router-dom";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Header } from "@/components/layout/Header";
 import { Toaster } from "@/components/ui/sonner";
-import Dashboard from "@/pages/Dashboard";
-import Channels from "@/pages/Channels";
-import RiskSettings from "@/pages/RiskSettings";
-import SignalLog from "@/pages/SignalLog";
-import PendingSignals from "@/pages/PendingSignals";
-import Positions from "@/pages/Positions";
-import TrialSummary from "@/pages/TrialSummary";
-import Replay from "@/pages/Replay";
-import Symbols from "@/pages/Symbols";
-import News from "@/pages/News";
-import Tools from "@/pages/Tools";
+
+const Dashboard     = lazy(() => import("@/pages/Dashboard"));
+const Channels      = lazy(() => import("@/pages/Channels"));
+const RiskSettings  = lazy(() => import("@/pages/RiskSettings"));
+const SignalLog     = lazy(() => import("@/pages/SignalLog"));
+const PendingSignals = lazy(() => import("@/pages/PendingSignals"));
+const Positions     = lazy(() => import("@/pages/Positions"));
+const TrialSummary  = lazy(() => import("@/pages/TrialSummary"));
+const Replay        = lazy(() => import("@/pages/Replay"));
+const Symbols       = lazy(() => import("@/pages/Symbols"));
+const News          = lazy(() => import("@/pages/News"));
+const Tools         = lazy(() => import("@/pages/Tools"));
+
+function PageLoader() {
+  return (
+    <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
+      <div className="flex items-center gap-2">
+        <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+        Loading…
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
   return (
@@ -21,19 +34,21 @@ export default function App() {
       <div className="flex flex-col flex-1 overflow-hidden">
         <Header />
         <main className="flex-1 overflow-y-auto p-6">
-          <Routes>
-            <Route path="/"          element={<Dashboard />} />
-            <Route path="/channels"  element={<Channels />} />
-            <Route path="/risk"      element={<RiskSettings />} />
-            <Route path="/signals"   element={<SignalLog />} />
-            <Route path="/pending"   element={<PendingSignals />} />
-            <Route path="/positions" element={<Positions />} />
-            <Route path="/trial"     element={<TrialSummary />} />
-            <Route path="/replay"    element={<Replay />} />
-            <Route path="/symbols"   element={<Symbols />} />
-            <Route path="/news"      element={<News />} />
-            <Route path="/tools"     element={<Tools />} />
-          </Routes>
+          <Suspense fallback={<PageLoader />}>
+            <Routes>
+              <Route path="/"          element={<Dashboard />} />
+              <Route path="/channels"  element={<Channels />} />
+              <Route path="/risk"      element={<RiskSettings />} />
+              <Route path="/signals"   element={<SignalLog />} />
+              <Route path="/pending"   element={<PendingSignals />} />
+              <Route path="/positions" element={<Positions />} />
+              <Route path="/trial"     element={<TrialSummary />} />
+              <Route path="/replay"    element={<Replay />} />
+              <Route path="/symbols"   element={<Symbols />} />
+              <Route path="/news"      element={<News />} />
+              <Route path="/tools"     element={<Tools />} />
+            </Routes>
+          </Suspense>
         </main>
       </div>
       <Toaster position="bottom-right" theme="dark" richColors />
