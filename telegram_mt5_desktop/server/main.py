@@ -6,12 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from server.ws_manager import ws_manager
 from server.routes import copier, channels, positions, signals, settings, symbols, news, tools, replay, history
+from server.deps import telegram, mt5
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     yield
-    from server.deps import telegram, mt5
     telegram.stop()
     mt5.shutdown()
 
@@ -20,7 +20,7 @@ app = FastAPI(title="TG MT5 Copier API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["tauri://localhost", "http://localhost", "http://localhost:1420", "http://127.0.0.1:1420"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
