@@ -1,20 +1,24 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ui",
+  "productName": "tg-mt5-copier",
   "version": "0.1.0",
-  "identifier": "com.ghost.ui",
+  "identifier": "com.tg-mt5-copier.app",
   "build": {
-    "beforeDevCommand": "bun run dev",
+    "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "bun run build",
-    "frontendDist": "../dist"
+    "beforeDevCommand": "bun run dev",
+    "beforeBuildCommand": "bun run build"
   },
   "app": {
     "windows": [
       {
-        "title": "ui",
-        "width": 800,
-        "height": 600
+        "title": "TG → MT5 Copier",
+        "width": 1400,
+        "height": 860,
+        "minWidth": 1100,
+        "minHeight": 700,
+        "resizable": true,
+        "decorations": true
       }
     ],
     "security": {
@@ -24,6 +28,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": {
+      "../../telegram_mt5_desktop": "telegram_mt5_desktop"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
