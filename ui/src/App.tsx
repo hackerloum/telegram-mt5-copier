@@ -1,51 +1,37 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { Routes, Route } from "react-router-dom";
+import { Sidebar } from "@/components/layout/Sidebar";
+import { Header } from "@/components/layout/Header";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
-
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
-
+function PlaceholderPage({ name }: { name: string }) {
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+    <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
+      {name} — coming soon
+    </div>
   );
 }
 
-export default App;
+export default function App() {
+  return (
+    <div className="flex h-screen overflow-hidden bg-background">
+      <Sidebar />
+      <div className="flex flex-col flex-1 overflow-hidden">
+        <Header />
+        <main className="flex-1 overflow-y-auto p-6">
+          <Routes>
+            <Route path="/"          element={<PlaceholderPage name="Dashboard" />} />
+            <Route path="/channels"  element={<PlaceholderPage name="Channels" />} />
+            <Route path="/risk"      element={<PlaceholderPage name="Risk Settings" />} />
+            <Route path="/signals"   element={<PlaceholderPage name="Signal Log" />} />
+            <Route path="/pending"   element={<PlaceholderPage name="Pending Signals" />} />
+            <Route path="/positions" element={<PlaceholderPage name="Positions" />} />
+            <Route path="/trial"     element={<PlaceholderPage name="Trial Summary" />} />
+            <Route path="/replay"    element={<PlaceholderPage name="Replay" />} />
+            <Route path="/symbols"   element={<PlaceholderPage name="Symbols" />} />
+            <Route path="/news"      element={<PlaceholderPage name="News" />} />
+            <Route path="/tools"     element={<PlaceholderPage name="Tools" />} />
+          </Routes>
+        </main>
+      </div>
+    </div>
+  );
+}
