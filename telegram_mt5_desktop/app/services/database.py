@@ -615,6 +615,28 @@ class Database:
         with self._lock:
             return list(self._conn.execute(sql).fetchall())
 
+    def daily_pnl(self, days: int = 30) -> list[dict]:
+        """Return daily P/L totals for the last `days` days, oldest first."""
+        from datetime import date, timedelta
+        start = (date.today() - timedelta(days=days - 1)).isoformat()
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT DATE(created_at) AS day,
+                       COALESCE(SUM(profit), 0) AS pnl,
+                       COUNT(*) AS trades
+                FROM trades
+                WHERE DATE(created_at) >= ?
+                GROUP BY DATE(created_at)
+                ORDER BY DATE(created_at) ASC
+                """,
+                (start,),
+            ).fetchall()
+        return [
+            {"day": row["day"], "pnl": float(row["pnl"]), "trades": int(row["trades"])}
+            for row in rows
+        ]
+
     def export_signals_and_trades(self) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
         with self._lock:
             signals = list(self._conn.execute("SELECT * FROM signals ORDER BY id").fetchall())

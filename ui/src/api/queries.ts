@@ -9,6 +9,13 @@ export const useStatus = () =>
 export const useStats = () =>
   useQuery({ queryKey: ["stats"], queryFn: () => api.get("/stats").then(r => r.data), refetchInterval: 10000 });
 
+export const useDailyPnl = (days = 30) =>
+  useQuery({
+    queryKey: ["daily-pnl", days],
+    queryFn: () => api.get(`/stats/daily?days=${days}`).then(r => r.data),
+    refetchInterval: 30000,
+  });
+
 // ── Copier control ────────────────────────────────────────────────────
 export const useStartCopier = () => {
   const qc = useQueryClient();

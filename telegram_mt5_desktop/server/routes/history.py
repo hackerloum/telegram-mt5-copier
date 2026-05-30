@@ -23,6 +23,11 @@ def sync_history():
     return {"ok": True, "synced": len(profits)}
 
 
+@router.get("/stats/daily")
+def get_daily_stats(days: int = 30):
+    return database.daily_pnl(days)
+
+
 @router.get("/stats")
 def get_stats():
     today = date.today()
