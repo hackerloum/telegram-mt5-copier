@@ -1,0 +1,10 @@
+telegram_mt5_desktop/
+.git/
+.qa-screenshots/
+.server*.log
+*.session
+.env
+data/
+dist/
+build/
+node_modules/
