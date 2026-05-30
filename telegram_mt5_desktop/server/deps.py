@@ -1,5 +1,8 @@
 # server/deps.py
+import os
+import sys
 from pathlib import Path
+
 from app.services.database import Database
 from app.services.settings_service import SettingsService
 from app.services.mt5_service import MT5Service
@@ -11,7 +14,17 @@ from app.services.notification_service import NotificationService
 from app.services.report_service import ReportService
 from app.services.vps_service import VPSService
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+# Resolve BASE_DIR:
+#   1. COPIER_BASE_DIR env var  — set by Tauri or server_entry.py when frozen
+#   2. Next to sys.executable   — standalone server.exe in telegram_mt5_desktop/
+#   3. Two levels up from here  — normal script / dev mode
+if "COPIER_BASE_DIR" in os.environ:
+    BASE_DIR = Path(os.environ["COPIER_BASE_DIR"])
+elif getattr(sys, "frozen", False):
+    BASE_DIR = Path(sys.executable).parent
+else:
+    BASE_DIR = Path(__file__).resolve().parent.parent
+
 DB_PATH = BASE_DIR / "data" / "copier.sqlite3"
 ENV_PATH = BASE_DIR / ".env"
 
