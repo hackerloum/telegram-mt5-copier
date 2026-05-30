@@ -16,7 +16,7 @@ type PendingRow = {
 export default function PendingSignals() {
   const { data: pending = [] } = usePending();
   const cancel = useCancelPending();
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
 
   return (
     <div className="space-y-4">
@@ -26,11 +26,12 @@ export default function PendingSignals() {
           variant="outline"
           size="sm"
           className="border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground"
-          disabled={selected === null || cancel.isPending}
-          onClick={() => {
-            if (selected !== null) {
-              cancel.mutate(selected, { onSuccess: () => setSelected(null) });
+          disabled={selected.size === 0 || cancel.isPending}
+          onClick={async () => {
+            for (const id of selected) {
+              await cancel.mutateAsync(id);
             }
+            setSelected(new Set());
           }}
         >
           <X size={13} className="mr-1.5" /> Cancel Selected
@@ -52,9 +53,14 @@ export default function PendingSignals() {
                 <tr
                   key={row.id}
                   className={`border-b border-border cursor-pointer transition-colors ${
-                    selected === row.id ? "bg-primary/10" : "hover:bg-muted/20"
+                    selected.has(row.id) ? "bg-primary/10" : "hover:bg-muted/20"
                   }`}
-                  onClick={() => setSelected(row.id === selected ? null : row.id)}
+                  onClick={() => setSelected(prev => {
+                    const next = new Set(prev);
+                    if (next.has(row.id)) next.delete(row.id);
+                    else next.add(row.id);
+                    return next;
+                  })}
                 >
                   <td className="px-4 py-2.5 text-muted-foreground text-xs whitespace-nowrap font-mono">
                     {row.created_at?.slice(5, 19) ?? "—"}
