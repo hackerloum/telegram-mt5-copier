@@ -14,7 +14,27 @@ type SignalRow = {
   parsed_signal: string | null;
   validation_result: string | null;
   error_reason: string | null;
+  ai_score?: number | null;
+  ai_reason?: string | null;
 };
+
+function AIScoreBadge({ score, reason }: { score?: number | null; reason?: string | null }) {
+  if (score == null) return <span className="text-muted-foreground text-xs">—</span>;
+  const color =
+    score >= 8
+      ? "bg-green-500/10 text-green-400 border-green-500/30"
+      : score >= 5
+      ? "bg-yellow-500/10 text-yellow-400 border-yellow-500/30"
+      : "bg-red-500/10 text-red-400 border-red-500/30";
+  return (
+    <span
+      title={reason ?? ""}
+      className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs border font-medium cursor-help ${color}`}
+    >
+      {score}/10
+    </span>
+  );
+}
 
 const STATUS_VARIANT: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
   success: "default",
@@ -85,7 +105,7 @@ export default function SignalLog() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-muted-foreground text-xs uppercase tracking-wide">
-                  {["Time", "Channel", "Status", "Signal", "Validation", "Error"].map(h => (
+                  {["Time", "Channel", "Status", "AI", "Signal", "Validation", "Error"].map(h => (
                     <th key={h} className="px-4 py-2.5 text-left font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -104,6 +124,9 @@ export default function SignalLog() {
                         {row.status}
                       </Badge>
                     </td>
+                    <td className="px-4 py-2.5">
+                      <AIScoreBadge score={row.ai_score} reason={row.ai_reason} />
+                    </td>
                     <td className="px-4 py-2.5 text-muted-foreground max-w-xs truncate">
                       {row.parsed_signal ?? "—"}
                     </td>
@@ -117,7 +140,7 @@ export default function SignalLog() {
                 ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
                       {search || statusFilter !== "all" ? "No signals match your filter" : "No signals yet"}
                     </td>
                   </tr>

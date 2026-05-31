@@ -12,6 +12,7 @@ import {
   ArrowLeftRight,
   Newspaper,
   Wrench,
+  Sparkles,
 } from "lucide-react";
 
 const NAV = [
@@ -26,6 +27,7 @@ const NAV = [
   { to: "/symbols",    label: "Symbols",       icon: ArrowLeftRight },
   { to: "/news",       label: "News",          icon: Newspaper },
   { to: "/tools",      label: "Tools",         icon: Wrench },
+  { to: "/ai",         label: "AI",            icon: Sparkles },
 ];
 
 export function Sidebar() {

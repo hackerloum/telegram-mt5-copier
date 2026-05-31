@@ -17,6 +17,7 @@ const Replay        = lazy(() => import("@/pages/Replay"));
 const Symbols       = lazy(() => import("@/pages/Symbols"));
 const News          = lazy(() => import("@/pages/News"));
 const Tools         = lazy(() => import("@/pages/Tools"));
+const AISettings    = lazy(() => import("@/pages/AISettings"));
 
 function PageLoader() {
   return (
@@ -51,6 +52,7 @@ export default function App() {
                 <Route path="/symbols"   element={<Symbols />} />
                 <Route path="/news"      element={<News />} />
                 <Route path="/tools"     element={<Tools />} />
+                <Route path="/ai"        element={<AISettings />} />
               </Routes>
             </Suspense>
           </main>
