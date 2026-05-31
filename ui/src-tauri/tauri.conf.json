@@ -37,7 +37,6 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "externalBin": ["binaries/server"],
     "publisher": "TG-MT5 Copier",
     "copyright": "Copyright © 2026",
     "longDescription": "Automatically copy Telegram trading signals to MetaTrader 5.",

@@ -9,26 +9,75 @@ struct ServerState {
     running: Arc<AtomicBool>,
 }
 
-fn build_server_command(app_data_dir: &std::path::Path) -> Option<Command> {
-    if cfg!(debug_assertions) {
-        let server_dir = std::path::PathBuf::from("../telegram_mt5_desktop");
-        let python = server_dir.join(".venv").join("Scripts").join("python.exe");
-        let mut cmd = Command::new(&python);
-        cmd.args(["-m", "uvicorn", "server.main:app", "--port", "8765", "--host", "127.0.0.1"])
-           .current_dir(&server_dir);
-        Some(cmd)
-    } else {
-        let server_exe = std::env::current_exe().ok()?.parent()?.join("server.exe");
-        let mut cmd = Command::new(&server_exe);
-        cmd.env("COPIER_BASE_DIR", app_data_dir);
-        Some(cmd)
+/// Find the telegram_mt5_desktop directory by scanning common locations.
+/// Returns the path if a valid .venv/Scripts/python.exe is found inside it.
+fn find_server_dir() -> Option<std::path::PathBuf> {
+    let profile = std::env::var("USERPROFILE").unwrap_or_default();
+    let appdata = std::env::var("APPDATA").unwrap_or_default();
+
+    let candidates: Vec<std::path::PathBuf> = vec![
+        // Sibling to the installed .exe
+        std::env::current_exe().ok()
+            .and_then(|p| p.parent().map(|p| p.join("telegram_mt5_desktop"))),
+        // AppData location (if user placed it there)
+        Some(std::path::PathBuf::from(&appdata)
+            .join("tg-mt5-copier")
+            .join("telegram_mt5_desktop")),
+        // Documents\telgram copier (the user's actual location — note the typo)
+        Some(std::path::PathBuf::from(&profile)
+            .join("Documents")
+            .join("telgram copier")
+            .join("telegram_mt5_desktop")),
+        // Documents\telegram copier (without typo)
+        Some(std::path::PathBuf::from(&profile)
+            .join("Documents")
+            .join("telegram copier")
+            .join("telegram_mt5_desktop")),
+        // Documents directly
+        Some(std::path::PathBuf::from(&profile)
+            .join("Documents")
+            .join("telegram_mt5_desktop")),
+        // Desktop
+        Some(std::path::PathBuf::from(&profile)
+            .join("Desktop")
+            .join("telegram_mt5_desktop")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    for candidate in candidates {
+        let python = candidate.join(".venv").join("Scripts").join("python.exe");
+        if python.exists() {
+            eprintln!("[server] Found server dir: {}", candidate.display());
+            return Some(candidate);
+        }
     }
+
+    eprintln!("[server] Could not find telegram_mt5_desktop with a .venv — server will not start");
+    None
 }
 
-fn start_watchdog(
-    app_data_dir: std::path::PathBuf,
-    state: Arc<ServerState>,
-) {
+fn build_server_command() -> Option<Command> {
+    let server_dir = if cfg!(debug_assertions) {
+        std::path::PathBuf::from("../telegram_mt5_desktop")
+    } else {
+        find_server_dir()?
+    };
+
+    let python = server_dir.join(".venv").join("Scripts").join("python.exe");
+    let mut cmd = Command::new(&python);
+    cmd.args([
+        "-m", "uvicorn",
+        "server.main:app",
+        "--port", "8765",
+        "--host", "127.0.0.1",
+    ])
+    .current_dir(&server_dir);
+    Some(cmd)
+}
+
+fn start_watchdog(state: Arc<ServerState>) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(5));
@@ -43,12 +92,12 @@ fn start_watchdog(
                 }
             };
             if exited && state.running.load(Ordering::SeqCst) {
-                eprintln!("[watchdog] server.exe exited — restarting…");
-                if let Some(mut cmd) = build_server_command(&app_data_dir) {
+                eprintln!("[watchdog] Python server exited — restarting…");
+                if let Some(mut cmd) = build_server_command() {
                     match cmd.spawn() {
                         Ok(child) => {
                             *state.child.lock().unwrap() = Some(child);
-                            eprintln!("[watchdog] server.exe restarted OK");
+                            eprintln!("[watchdog] Python server restarted OK");
                         }
                         Err(e) => eprintln!("[watchdog] restart failed: {e}"),
                     }
@@ -66,31 +115,24 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
-            let app_data_dir = app
-                .handle()
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::path::PathBuf::from("."));
-            std::fs::create_dir_all(&app_data_dir).ok();
-
             let state = Arc::new(ServerState {
                 child: Mutex::new(None),
                 running: Arc::new(AtomicBool::new(true)),
             });
 
-            // Initial spawn
-            if let Some(mut cmd) = build_server_command(&app_data_dir) {
+            // Launch Python server from venv
+            if let Some(mut cmd) = build_server_command() {
                 match cmd.spawn() {
                     Ok(child) => { *state.child.lock().unwrap() = Some(child); }
-                    Err(e) => eprintln!("[setup] Failed to spawn server: {e}"),
+                    Err(e) => eprintln!("[setup] Failed to spawn Python server: {e}"),
                 }
             }
 
-            // Wait for server to bind
-            std::thread::sleep(std::time::Duration::from_millis(1500));
+            // Give the server a moment to bind before the window loads
+            std::thread::sleep(std::time::Duration::from_millis(2000));
 
             // Start watchdog
-            start_watchdog(app_data_dir, Arc::clone(&state));
+            start_watchdog(Arc::clone(&state));
 
             app.manage(state);
 
@@ -111,7 +153,6 @@ pub fn run() {
                         }
                     }
                     "quit" => {
-                        // Stop watchdog and kill server before quitting
                         if let Some(state) = app.try_state::<Arc<ServerState>>() {
                             state.running.store(false, Ordering::SeqCst);
                             if let Some(mut child) = state.child.lock().unwrap().take() {
