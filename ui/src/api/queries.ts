@@ -255,3 +255,48 @@ export function useSaveSetup() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["setup-status"] }),
   });
 }
+
+// ── Telegram Auth ─────────────────────────────────────────────────────────
+export function useAuthStatus() {
+  return useQuery({
+    queryKey: ["auth-status"],
+    queryFn: () =>
+      api.get("/auth/status").then((r) => r.data as { authorized: boolean }),
+    refetchInterval: 15_000,
+  });
+}
+
+export function useSendCode() {
+  return useMutation({
+    mutationFn: (phone: string) =>
+      api
+        .post("/auth/send_code", { phone })
+        .then((r) => r.data as { phone_code_hash: string }),
+  });
+}
+
+export function useSignIn() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      phone: string;
+      code: string;
+      phone_code_hash: string;
+    }) =>
+      api
+        .post("/auth/sign_in", body)
+        .then(
+          (r) => r.data as { ok: boolean; needs_password?: boolean; authorized?: boolean }
+        ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["auth-status"] }),
+  });
+}
+
+export function useSignIn2FA() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (password: string) =>
+      api.post("/auth/sign_in_2fa", { password }).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["auth-status"] }),
+  });
+}

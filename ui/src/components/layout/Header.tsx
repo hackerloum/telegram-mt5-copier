@@ -1,8 +1,12 @@
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { useStatus } from "@/api/queries";
+import { useStatus, useAuthStatus } from "@/api/queries";
+import { TelegramAuthModal } from "@/components/TelegramAuthModal";
 
 export function Header() {
   const { data: status } = useStatus();
+  const { data: authStatus } = useAuthStatus();
+  const [showAuth, setShowAuth] = useState(false);
 
   return (
     <header className="h-12 border-b border-border bg-card flex items-center px-6 gap-4 shrink-0">
@@ -34,9 +38,25 @@ export function Header() {
         {status?.copier_running ? "Active" : "Idle"}
       </Badge>
 
-      <div className="ml-auto text-xs text-muted-foreground">
-        {status?.account?.login ? `Account ${status.account.login}` : "—"}
+      <div className="ml-auto flex items-center gap-3">
+        {authStatus?.authorized ? (
+          <span className="text-xs text-green-500 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
+            Telegram
+          </span>
+        ) : (
+          <button
+            onClick={() => setShowAuth(true)}
+            className="text-xs px-2 py-1 rounded bg-yellow-500/10 text-yellow-400 border border-yellow-500/30 hover:bg-yellow-500/20 transition-colors"
+          >
+            ⚠ Telegram not connected
+          </button>
+        )}
+        <span className="text-xs text-muted-foreground">
+          {status?.account?.login ? `Account ${status.account.login}` : "—"}
+        </span>
       </div>
+      <TelegramAuthModal open={showAuth} onClose={() => setShowAuth(false)} />
     </header>
   );
 }
