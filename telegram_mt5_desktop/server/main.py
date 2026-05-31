@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from server.ws_manager import ws_manager
 from server.routes import copier, channels, positions, signals, settings, symbols, news, tools, replay, history
+from server.routes.setup import router as setup_router
 from server.deps import telegram, mt5, executor, database, settings as svc
 
 
@@ -154,6 +155,7 @@ app.include_router(news.router, prefix="/api")
 app.include_router(tools.router, prefix="/api")
 app.include_router(replay.router, prefix="/api")
 app.include_router(history.router, prefix="/api")
+app.include_router(setup_router, prefix="/api")
 
 
 @app.websocket("/ws")

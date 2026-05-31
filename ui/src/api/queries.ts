@@ -223,3 +223,35 @@ export const useVPSScript = () =>
     onSuccess: (d: { path?: string }) => toast.success("Script created: " + (d?.path ?? "")),
     onError: (e: unknown) => toast.error(errMsg(e)),
   });
+
+// ── Setup ────────────────────────────────────────────────────────────────
+export function useSetupStatus() {
+  return useQuery({
+    queryKey: ["setup-status"],
+    queryFn: () =>
+      api.get("/setup/status").then(
+        (r) =>
+          r.data as {
+            configured: boolean;
+            has_api_id: boolean;
+            has_api_hash: boolean;
+            has_mt5_path: boolean;
+            session_name: string;
+          }
+      ),
+    staleTime: 30_000,
+  });
+}
+
+export function useSaveSetup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      telegram_api_id: string;
+      telegram_api_hash: string;
+      mt5_path: string;
+      session_name: string;
+    }) => api.post("/setup/save", body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["setup-status"] }),
+  });
+}
