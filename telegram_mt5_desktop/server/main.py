@@ -141,7 +141,11 @@ app = FastAPI(title="TG MT5 Copier API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["tauri://localhost", "http://localhost", "http://localhost:1420", "http://127.0.0.1:1420"],
+    # Allow all origins — this is a localhost-only desktop app, and the Tauri v2
+    # webview origin differs by platform (http://tauri.localhost on Windows,
+    # tauri://localhost on macOS). "*" covers them all safely.
+    allow_origins=["*"],
+    allow_origin_regex=".*",
     allow_methods=["*"],
     allow_headers=["*"],
 )
