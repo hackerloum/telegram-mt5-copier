@@ -66,6 +66,8 @@ a = Analysis(
         "server.routes.tools",
         "server.routes.replay",
         "server.routes.history",
+        "server.routes.setup",
+        "server.routes.auth",
         "app.services.ai_service",
         "anthropic",
         "httpx",
