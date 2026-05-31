@@ -36,7 +36,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
     "publisher": "TG-MT5 Copier",
     "copyright": "Copyright © 2026",
     "longDescription": "Automatically copy Telegram trading signals to MetaTrader 5.",

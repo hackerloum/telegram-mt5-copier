@@ -14,6 +14,42 @@ struct ServerState {
     running: Arc<AtomicBool>,
 }
 
+/// Kill any stale process squatting on port 8765 (e.g. a zombie server.exe
+/// from a previous install). Makes the app self-healing on startup.
+#[cfg(windows)]
+fn free_port_8765() {
+    // Find the PID(s) listening on 8765 and kill them
+    if let Ok(out) = Command::new("cmd")
+        .args(["/C", "netstat -ano | findstr :8765"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut killed: Vec<&str> = Vec::new();
+        for line in text.lines() {
+            if line.to_uppercase().contains("LISTENING") {
+                if let Some(pid) = line.split_whitespace().last() {
+                    if pid != "0" && !killed.contains(&pid) {
+                        let _ = Command::new("taskkill")
+                            .args(["/F", "/PID", pid])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .output();
+                        killed.push(pid);
+                    }
+                }
+            }
+        }
+    }
+    // Also kill any orphaned PyInstaller server.exe from old builds
+    let _ = Command::new("taskkill")
+        .args(["/F", "/IM", "server.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+}
+
+#[cfg(not(windows))]
+fn free_port_8765() {}
+
 /// Find the telegram_mt5_desktop directory by scanning common locations.
 /// Returns the path if a valid .venv/Scripts/python.exe is found inside it.
 fn find_server_dir() -> Option<std::path::PathBuf> {
@@ -129,6 +165,10 @@ pub fn run() {
                 child: Mutex::new(None),
                 running: Arc::new(AtomicBool::new(true)),
             });
+
+            // Self-heal: kill any stale server squatting on port 8765
+            free_port_8765();
+            std::thread::sleep(std::time::Duration::from_millis(500));
 
             // Launch Python server from venv
             if let Some(mut cmd) = build_server_command() {
