@@ -20,62 +20,63 @@ const mailSubject = "Telegram to MT5 Copier";
 
 const navItems = [
   ["Platform", "#platform"],
+  ["AI Scoring", "#ai"],
   ["Workflow", "#how-it-works"],
   ["Security", "#security"],
   ["Pricing", "#pricing"]
 ] as const;
 
 const heroStats = [
-  ["Signal governance", "Duplicate checks, validation logs, and channel profiles"],
-  ["Execution control", "Live bid or ask qualification before MT5 order send"],
-  ["Operator safety", "Demo mode, lot caps, daily limits, and kill switch"]
+  ["AI signal scoring", "Claude AI parses and rates every signal 1–10 before execution"],
+  ["Sub-second execution", "Live bid/ask qualification, then routed straight into MT5"],
+  ["Operator safety", "Demo mode, lot caps, daily limits, slippage guard, kill switch"]
 ] as const;
 
-const trustSignals = ["Windows desktop control", "MetaTrader 5 execution", "Telegram channel monitoring", "SQLite audit trail", "Demo-first rollout"];
+const trustSignals = ["AI-powered parsing", "MetaTrader 5 execution", "Telegram monitoring", "SOCKS5 / MTProto proxy", "100% local & private", "Auto-updating"];
 
 const operationsMetrics = [
-  ["3 sec", "pending entry review cadence"],
-  ["35 days", "deal history sync window"],
-  ["10009", "MT5 success retcode tracked"],
-  ["Multi-TP", "TP1 only or one order per target"]
+  ["< 1 sec", "signal to live MT5 order"],
+  ["1–10", "AI quality score per signal"],
+  ["24/7", "auto-reconnect watchdog"],
+  ["Multi-TP", "split orders or partial closes per target"]
 ] as const;
 
 const workflowSteps = [
   {
     number: "01",
     title: "Connect Telegram and MT5",
-    body: "Authenticate Telegram with your API credentials, connect MT5, and confirm account status from the dashboard."
+    body: "Sign in to Telegram in-app (phone, code, 2FA), connect MetaTrader 5, and confirm account status from the dashboard. Proxy support keeps you connected on restricted networks."
   },
   {
     number: "02",
-    title: "Add signal channels",
-    body: "Enable selected Telegram channels and apply channel-specific lot, TP, pending expiry, and trade-count rules."
+    title: "Add channels and rules",
+    body: "Enable any Telegram channel and set per-channel policies: lot override, reverse signal, disable SL/TP, TP mode, execution mode, and pending expiry."
   },
   {
     number: "03",
-    title: "Parse and validate signals",
-    body: "Supported GOLD and XAUUSD messages are parsed for direction, SL, TP levels, and optional entry ranges."
+    title: "AI parses and scores",
+    body: "Claude AI reads each message — even messy formats — extracts a clean order, and scores its quality 1–10. Anything below your threshold is skipped automatically."
   },
   {
     number: "04",
     title: "Execute with protection",
-    body: "Orders use live MT5 bid or ask prices, risk settings, duplicate protection, pending-entry waiting, and full logs."
+    body: "Qualified signals route into MT5 at live prices with risk checks, slippage guard, duplicate protection, break-even, trailing stops, and a full audit log."
   }
 ] as const;
 
 const features = [
-  ["Signal Intelligence", "Parses supported GOLD and XAUUSD signal formats with required SL, TP levels, and optional entry ranges."],
-  ["Risk Governance", "Controls default lot, maximum lot, open-trade limits, daily loss limits, demo mode, and kill switch behavior."],
-  ["Pending Entry Desk", "Holds range-based signals until live MT5 bid or ask qualifies, then logs execution or expiry status."],
-  ["Position Operations", "Reviews open positions, closes selected or all positions, and moves selected SL values to breakeven."],
-  ["Channel Policy Engine", "Applies per-channel lot overrides, TP mode, lot mode, maximum trades, and pending expiry rules."],
-  ["Trial Analytics", "Summarizes daily, weekly, and monthly trial results with MT5 history sync and channel performance views."]
+  ["AI Signal Scoring", "Claude AI parses messy real-world signals and rates each 1–10 on risk/reward and structure. Set a minimum score and let low-quality signals auto-skip."],
+  ["Instant Execution", "Telegram message to live MT5 market order in under a second, with multi-TP order splitting and entry-range pending orders."],
+  ["Risk Governance", "Default and max lot, open-trade limits, daily loss limit, spread and slippage guards, news pause, demo mode, and a one-click kill switch."],
+  ["Per-Channel Policies", "Override lot size, reverse direction, disable SL or TP, and choose execution mode independently for every channel you copy."],
+  ["Break-even & Trailing", "Automatic break-even moves, trailing stops, and partial closes at each take-profit level — fully hands-free."],
+  ["Resilient by Design", "System-tray operation, a watchdog that auto-restarts the engine, built-in proxy support, and an auto-updater keep it running 24/7."]
 ] as const;
 
 const proofMetrics = [
-  ["Audit", "Raw message, parsed signal, live price, validation result, retcode, ticket, and error reason"],
-  ["Controls", "Demo mode, lot caps, open-trade limits, daily loss limit, kill switch, and watchdog reconnects"],
-  ["Readiness", "Designed for broker symbol mapping, filling-mode hardening, and Windows VPS operating models"]
+  ["Private", "Runs entirely on your PC — Telegram session, MT5 credentials, and API keys never leave your machine"],
+  ["Audited", "Every signal stores raw text, parsed order, AI score, live price, validation result, retcode, ticket, and error reason"],
+  ["Resilient", "Auto-reconnect watchdog, self-healing server startup, SOCKS5/MTProto proxy, and demo-first rollout"]
 ] as const;
 
 const plans = [
@@ -106,10 +107,13 @@ const plans = [
 ] as const;
 
 const faqs = [
-  ["Is this a web trading terminal?", "No. The product is a Windows desktop app. This website is a marketing and pricing landing page for the app."],
-  ["Does it guarantee profitable trades?", "No. It automates supported signal workflows only. Trading involves risk, and all testing should begin on demo accounts."],
-  ["Which signals are supported?", "The current MVP supports BUY and SELL formats for GOLD and XAUUSD with required SL and TP values."],
-  ["Can it run on a VPS?", "It can be prepared for a Windows VPS workflow, as long as MetaTrader 5 and Telegram authentication are configured."]
+  ["Is this a web trading terminal?", "No. It is a Windows desktop app that runs on your own machine. This website is the product landing page."],
+  ["Does it guarantee profitable trades?", "No. It automates signal parsing and execution only. Trading involves substantial risk, and all testing should begin on demo accounts."],
+  ["Which signals are supported?", "With AI scoring enabled, the app parses virtually any free-text signal — direction, symbol, entry ranges, SL, and multiple TPs — even with emojis and slang. A fast built-in parser handles standard formats when AI is off."],
+  ["Is the AI scoring required?", "No. It is optional and toggled with one switch. Bring your own Anthropic API key. With it off, the built-in parser is used."],
+  ["What if Telegram is blocked on my network?", "The app includes built-in SOCKS5 and MTProto proxy support, so you can stay connected on restricted networks without a full VPN."],
+  ["Is my data safe?", "Yes. Everything runs locally. Your Telegram session, MT5 credentials, and API keys are stored on your PC and never sent to a third-party server."],
+  ["Can it run on a VPS?", "Yes. It runs on any Windows machine or VPS with MetaTrader 5 installed and Telegram authenticated."]
 ] as const;
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -201,11 +205,11 @@ function renderHero(): HTMLElement {
     el(
       "div",
       { className: "hero-copy" },
-      el("p", { className: "eyebrow", text: "Operational-grade signal automation for MT5" }),
-      el("h1", { text: "Telegram to MT5 Copier" }),
+      el("p", { className: "eyebrow", text: "AI-powered signal automation for MetaTrader 5" }),
+      el("h1", { text: "Telegram signals, executed in MT5 — automatically." }),
       el("p", {
         className: "hero-text",
-        text: "A professional Windows desktop control layer for monitoring Telegram trading signals, validating execution rules, and routing qualified orders into MetaTrader 5 with operator-grade visibility."
+        text: "A professional Windows desktop copier that turns any Telegram trading channel into live MetaTrader 5 orders — with AI signal scoring, per-channel rules, and risk management that actually protects your account."
       }),
       el(
         "div",
@@ -274,6 +278,75 @@ function renderWorkflow(): HTMLElement {
       "div",
       { className: "workflow-grid" },
       ...workflowSteps.map((step) => el("article", { className: "workflow-step" }, el("span", { text: step.number }), el("h3", { text: step.title }), el("p", { text: step.body })))
+    )
+  );
+}
+
+function renderAi(): HTMLElement {
+  const demoRows: ReadonlyArray<readonly [string, string, boolean]> = [
+    ["Direction", "BUY", true],
+    ["Symbol", "XAUUSD", false],
+    ["Entry", "2340 – 2342", false],
+    ["Stop loss", "2330", false],
+    ["Take profit", "2360, 2385", false]
+  ];
+
+  const result = el(
+    "div",
+    { className: "ai-demo-result" },
+    ...demoRows.map(([label, value, accent]) =>
+      el(
+        "div",
+        { className: "ai-demo-row" },
+        el("span", { text: label }),
+        el("strong", { className: accent ? "ai-buy" : "", text: value })
+      )
+    ),
+    el(
+      "div",
+      { className: "ai-demo-score" },
+      el("span", { text: "Quality score" }),
+      el("span", { className: "ai-score-badge", text: "9 / 10" })
+    )
+  );
+
+  return el(
+    "section",
+    { className: "section ai-section", id: "ai" },
+    el(
+      "div",
+      { className: "ai-inner" },
+      el(
+        "div",
+        { className: "ai-copy" },
+        el("p", { className: "eyebrow", text: "Powered by Claude" }),
+        el("h2", { text: "AI that reads signals like a pro trader." }),
+        el("p", {
+          className: "ai-lead",
+          text: "Real signals are messy — ranges, emojis, slang, missing fields. The AI parser understands them all, extracts a clean order, and scores its quality before a single cent is risked."
+        }),
+        el(
+          "ul",
+          { className: "ai-points" },
+          el("li", { text: "Parses formats a regex parser can't touch" }),
+          el("li", { text: "Rates risk/reward, SL distance, and structure 1–10" }),
+          el("li", { text: "Auto-rejects low-quality signals and non-signals" }),
+          el("li", { text: "Falls back to the built-in parser if offline" }),
+          el("li", { text: "Toggle on or off anytime — you stay in control" })
+        )
+      ),
+      el(
+        "div",
+        { className: "ai-demo" },
+        el(
+          "div",
+          { className: "ai-demo-msg" },
+          el("span", { className: "ai-demo-from", text: "Incoming Telegram message" }),
+          el("p", { className: "ai-demo-text", text: "Gold buy now entry 2340-2342, sl 2330, tp 2360 / 2385" })
+        ),
+        el("p", { className: "ai-demo-arrow", text: "AI analysis" }),
+        result
+      )
     )
   );
 }
@@ -361,11 +434,11 @@ function renderFooter(): HTMLElement {
 }
 
 function renderApp(): void {
-  document.title = "Telegram to MT5 Copier | Professional Signal Automation";
+  document.title = "Telegram to MT5 Copier | AI-Powered Signal Automation";
 
   const metaDescription = document.createElement("meta");
   metaDescription.name = "description";
-  metaDescription.content = "Telegram to MT5 Copier is a demo-first desktop tool for parsing Telegram trading signals, validating risk, and executing them in MetaTrader 5.";
+  metaDescription.content = "Copy Telegram trading signals to MetaTrader 5 automatically, with AI signal scoring, per-channel risk rules, and pro-grade risk management. Runs 100% on your PC.";
   document.head.append(metaDescription);
 
   const preload = document.createElement("link");
@@ -379,7 +452,7 @@ function renderApp(): void {
 
   app.append(
     renderHeader(),
-    el("main", { id: "top" }, renderHero(), renderTrustStrip(), renderOperations(), renderWorkflow(), renderFeatures(), renderProof(), renderPricing(), renderFaq(), renderCta()),
+    el("main", { id: "top" }, renderHero(), renderTrustStrip(), renderOperations(), renderWorkflow(), renderAi(), renderFeatures(), renderProof(), renderPricing(), renderFaq(), renderCta()),
     renderFooter()
   );
 }

@@ -79,9 +79,14 @@ set under **AI** in the app.
 
 ## 🌐 Landing page
 
-A self-contained marketing page lives in [`landing/`](./landing/). Open
-`landing/index.html` directly, or deploy the folder to any static host
-(GitHub Pages, Vercel, Netlify).
+The marketing site is a Vite + TypeScript app at the repo root (`index.html`,
+`src/main.ts`, `styles.css`) deployed to Vercel.
+
+```bash
+npm install
+npm run dev      # local preview
+npm run build    # production build → dist/
+```
 
 ## ⚠️ Disclaimer
 
