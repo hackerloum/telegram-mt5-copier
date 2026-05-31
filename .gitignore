@@ -1,13 +1,29 @@
+# Secrets & sessions
 .env
 *.session
+*.session-journal
+
+# Python
 __pycache__/
 *.py[cod]
 .venv/
 data/
-dist/
 build/
+build_tmp/
+dist/
+*.spec.bak
+
+# Node / frontend
 node_modules/
+ui/dist/
 .vercel/
+
+# Rust / Tauri build artifacts
+ui/src-tauri/target/
+ui/src-tauri/binaries/*.exe
+
+# Logs & temp
 .server*.log
 .vite*.log
 .qa-screenshots/
+*.log

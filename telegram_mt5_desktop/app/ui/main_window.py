@@ -1,13 +1,16 @@
-from PySide6.QtCore import QObject, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, QSize, QTimer, Signal, Slot
 from datetime import date, timedelta
 from PySide6.QtWidgets import (
     QFrame,
+    QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QVBoxLayout,
     QMainWindow,
     QMessageBox,
     QStatusBar,
-    QTabWidget,
+    QStackedWidget,
     QWidget,
 )
 
@@ -47,7 +50,10 @@ class MainWindow(QMainWindow):
         self.resize(1320, 820)
         self.setStatusBar(QStatusBar())
 
-        self.tabs = QTabWidget()
+        self.nav = QListWidget()
+        self.nav.setObjectName("sideNav")
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("contentStack")
         self.dashboard = DashboardPage()
         self.channels = ChannelsPage()
         self.risk_settings = RiskSettingsPage()
@@ -60,17 +66,19 @@ class MainWindow(QMainWindow):
         self.news = NewsPage()
         self.tools = ToolsPage()
 
-        self.tabs.addTab(self.dashboard, "Dashboard")
-        self.tabs.addTab(self.channels, "Channels")
-        self.tabs.addTab(self.risk_settings, "Risk Settings")
-        self.tabs.addTab(self.logs, "Signal Log")
-        self.tabs.addTab(self.pending, "Pending Signals")
-        self.tabs.addTab(self.positions, "Open Positions")
-        self.tabs.addTab(self.trial_summary, "Trial Summary")
-        self.tabs.addTab(self.replay, "Replay")
-        self.tabs.addTab(self.symbol_mapping, "Symbols")
-        self.tabs.addTab(self.news, "News")
-        self.tabs.addTab(self.tools, "Tools")
+        self._add_page("Dashboard", self.dashboard)
+        self._add_page("Channels", self.channels)
+        self._add_page("Risk Settings", self.risk_settings)
+        self._add_page("Signal Log", self.logs)
+        self._add_page("Pending Signals", self.pending)
+        self._add_page("Open Positions", self.positions)
+        self._add_page("Trial Summary", self.trial_summary)
+        self._add_page("Replay", self.replay)
+        self._add_page("Symbols", self.symbol_mapping)
+        self._add_page("News", self.news)
+        self._add_page("Tools", self.tools)
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self.nav.setCurrentRow(0)
 
         root = QWidget()
         root_layout = QVBoxLayout(root)
@@ -80,17 +88,24 @@ class MainWindow(QMainWindow):
         header = QFrame()
         header.setObjectName("appHeader")
         header_layout = QVBoxLayout(header)
-        header_layout.setContentsMargins(20, 16, 20, 14)
-        header_layout.setSpacing(3)
-        title = QLabel("Telegram to MetaTrader 5 Copier")
+        header_layout.setContentsMargins(24, 10, 24, 10)
+        header_layout.setSpacing(2)
+        title = QLabel("TG → MT5 Copier")
         title.setObjectName("appTitle")
-        subtitle = QLabel("Demo-first signal copier with entry-zone waiting, multi-TP execution, risk controls, and trial analytics")
+        subtitle = QLabel("Enterprise signal copier · entry zones · multi-TP · risk controls · analytics")
         subtitle.setObjectName("appSubtitle")
         header_layout.addWidget(title)
         header_layout.addWidget(subtitle)
 
         root_layout.addWidget(header)
-        root_layout.addWidget(self.tabs)
+        body = QFrame()
+        body.setObjectName("appBody")
+        body_layout = QHBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(0)
+        body_layout.addWidget(self.nav)
+        body_layout.addWidget(self.stack, 1)
+        root_layout.addWidget(body, 1)
         self.setCentralWidget(root)
 
         self._wire_events()
@@ -111,6 +126,12 @@ class MainWindow(QMainWindow):
         self.automation_timer = QTimer(self)
         self.automation_timer.timeout.connect(self.manage_open_positions)
         self.automation_timer.start(5000)
+
+    def _add_page(self, title: str, widget: QWidget):
+        item = QListWidgetItem(title)
+        item.setSizeHint(QSize(210, 44))
+        self.nav.addItem(item)
+        self.stack.addWidget(widget)
 
     def _wire_events(self):
         self.dashboard.test_mt5_button.clicked.connect(self.test_mt5_connection)

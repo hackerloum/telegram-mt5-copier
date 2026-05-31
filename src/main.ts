@@ -10,6 +10,7 @@ type Attributes = {
   ariaLabel?: string;
   ariaHidden?: string;
   ariaExpanded?: string;
+  role?: string;
   type?: string;
   src?: string;
   alt?: string;
@@ -18,15 +19,25 @@ type Attributes = {
 const mailSubject = "Telegram to MT5 Copier";
 
 const navItems = [
-  ["How It Works", "#how-it-works"],
-  ["Features", "#features"],
+  ["Platform", "#platform"],
+  ["Workflow", "#how-it-works"],
+  ["Security", "#security"],
   ["Pricing", "#pricing"]
 ] as const;
 
 const heroStats = [
-  ["Multi-TP", "One order per target or TP1 only"],
-  ["Entry Zones", "Waits for live bid or ask to qualify"],
-  ["Risk First", "Demo mode, lot caps, kill switch"]
+  ["Signal governance", "Duplicate checks, validation logs, and channel profiles"],
+  ["Execution control", "Live bid or ask qualification before MT5 order send"],
+  ["Operator safety", "Demo mode, lot caps, daily limits, and kill switch"]
+] as const;
+
+const trustSignals = ["Windows desktop control", "MetaTrader 5 execution", "Telegram channel monitoring", "SQLite audit trail", "Demo-first rollout"];
+
+const operationsMetrics = [
+  ["3 sec", "pending entry review cadence"],
+  ["35 days", "deal history sync window"],
+  ["10009", "MT5 success retcode tracked"],
+  ["Multi-TP", "TP1 only or one order per target"]
 ] as const;
 
 const workflowSteps = [
@@ -53,18 +64,18 @@ const workflowSteps = [
 ] as const;
 
 const features = [
-  ["Signal Parser", "Supports BUY and SELL formats for GOLD, XAUUSD, and XAU/USD with SL, TP, TP1-TP4, and entry ranges."],
-  ["Risk Settings", "Set default lot, max lot, max open trades, daily loss limit, kill switch, and demo-only safeguards."],
-  ["Pending Entries", "Signals with entry zones can wait until live market prices are inside the permitted range."],
-  ["Position Tools", "Review open trades, close selected positions, close all positions, and move SL to breakeven."],
-  ["Channel Profiles", "Use per-channel lot overrides, max trades per signal, TP mode, lot mode, and expiry settings."],
-  ["Trial Summary", "Track daily, weekly, and monthly trial stats with MT5 history sync and channel performance insight."]
+  ["Signal Intelligence", "Parses supported GOLD and XAUUSD signal formats with required SL, TP levels, and optional entry ranges."],
+  ["Risk Governance", "Controls default lot, maximum lot, open-trade limits, daily loss limits, demo mode, and kill switch behavior."],
+  ["Pending Entry Desk", "Holds range-based signals until live MT5 bid or ask qualifies, then logs execution or expiry status."],
+  ["Position Operations", "Reviews open positions, closes selected or all positions, and moves selected SL values to breakeven."],
+  ["Channel Policy Engine", "Applies per-channel lot overrides, TP mode, lot mode, maximum trades, and pending expiry rules."],
+  ["Trial Analytics", "Summarizes daily, weekly, and monthly trial results with MT5 history sync and channel performance views."]
 ] as const;
 
 const proofMetrics = [
-  ["10009", "MT5 success retcode tracked in logs"],
-  ["35 days", "MT5 deal history sync window"],
-  ["3 sec", "Pending entry check interval"]
+  ["Audit", "Raw message, parsed signal, live price, validation result, retcode, ticket, and error reason"],
+  ["Controls", "Demo mode, lot caps, open-trade limits, daily loss limit, kill switch, and watchdog reconnects"],
+  ["Readiness", "Designed for broker symbol mapping, filling-mode hardening, and Windows VPS operating models"]
 ] as const;
 
 const plans = [
@@ -74,7 +85,7 @@ const plans = [
     note: "For demo testing and a single trading setup.",
     cta: "Get Starter",
     featured: false,
-    items: ["1 MT5 desktop setup", "Up to 3 Telegram channels", "Risk controls and signal logs", "Email support"]
+    items: ["1 MT5 desktop setup", "Up to 3 Telegram channels", "Core risk controls", "Signal and trade logs", "Email support"]
   },
   {
     name: "Professional",
@@ -82,7 +93,7 @@ const plans = [
     note: "For active operators who need channel profiles and priority support.",
     cta: "Choose Professional",
     featured: true,
-    items: ["1 MT5 desktop setup", "Up to 10 Telegram channels", "Channel lot and TP profiles", "Pending-entry automation", "Priority support"]
+    items: ["1 MT5 desktop setup", "Up to 10 Telegram channels", "Channel lot and TP policies", "Pending-entry automation", "Trial analytics", "Priority support"]
   },
   {
     name: "Business",
@@ -90,7 +101,7 @@ const plans = [
     note: "For teams that want assisted setup, monitoring, and customization.",
     cta: "Talk to Sales",
     featured: false,
-    items: ["Multiple desktop setups", "Custom symbol mapping", "Installation assistance", "Private support channel"]
+    items: ["Multiple desktop setups", "Custom symbol mapping", "Windows VPS deployment guidance", "Installation assistance", "Private support channel"]
   }
 ] as const;
 
@@ -145,7 +156,7 @@ function renderHeader(): HTMLElement {
     "nav",
     { className: "site-nav", ariaLabel: "Main navigation" },
     ...navItems.map(([label, href]) => el("a", { href, text: label })),
-    el("a", { className: "nav-cta", href: "#pricing", text: "Choose Plan" })
+    el("a", { className: "nav-cta", href: "#pricing", text: "Request Access" })
   );
 
   const toggle = el(
@@ -190,13 +201,18 @@ function renderHero(): HTMLElement {
     el(
       "div",
       { className: "hero-copy" },
-      el("p", { className: "eyebrow", text: "Demo-first Telegram signal automation for MT5" }),
+      el("p", { className: "eyebrow", text: "Operational-grade signal automation for MT5" }),
       el("h1", { text: "Telegram to MT5 Copier" }),
       el("p", {
         className: "hero-text",
-        text: "Monitor selected Telegram channels, parse supported BUY and SELL signals, validate entry zones, and send controlled market orders to MetaTrader 5 with logs, pending entries, and built-in risk limits."
+        text: "A professional Windows desktop control layer for monitoring Telegram trading signals, validating execution rules, and routing qualified orders into MetaTrader 5 with operator-grade visibility."
       }),
-      el("div", { className: "hero-actions", ariaLabel: "Primary actions" }, el("a", { className: "button button-primary", href: "#pricing", text: "View Pricing" }), el("a", { className: "button button-secondary", href: "#how-it-works", text: "See Workflow" })),
+      el(
+        "div",
+        { className: "hero-actions", ariaLabel: "Primary actions" },
+        el("a", { className: "button button-primary", href: "#pricing", text: "Request Access" }),
+        el("a", { className: "button button-secondary", href: "#platform", text: "Explore Platform" })
+      ),
       stats
     ),
     el(
@@ -205,7 +221,13 @@ function renderHero(): HTMLElement {
       el("img", {
         src: "/assets/telegram-mt5-copier-hero.png",
         alt: "Desktop dashboard mockup for Telegram to MT5 Copier showing MT5 connection, Telegram connection, risk controls, signal log, open positions, and trial analytics."
-      })
+      }),
+      el(
+        "figcaption",
+        { className: "hero-caption" },
+        el("span", { text: "Live operations view" }),
+        el("strong", { text: "Risk, pending entries, signals, positions, and trial analytics in one workspace." })
+      )
     )
   );
 }
@@ -214,7 +236,32 @@ function renderTrustStrip(): HTMLElement {
   return el(
     "section",
     { className: "trust-strip", ariaLabel: "Product highlights" },
-    ...["Windows desktop app", "Telethon monitoring", "MetaTrader 5 execution", "SQLite audit trail", "Trial analytics"].map((item) => el("span", { text: item }))
+    ...trustSignals.map((item) => el("span", { text: item }))
+  );
+}
+
+function renderOperations(): HTMLElement {
+  return el(
+    "section",
+    { className: "operations-band", id: "platform" },
+    el(
+      "div",
+      { className: "operations-inner" },
+      el(
+        "div",
+        { className: "operations-copy" },
+        el("p", { className: "eyebrow", text: "Platform view" }),
+        el("h2", { text: "Enterprise-grade control for a desktop trading workflow." }),
+        el("p", {
+          text: "The platform is positioned around operations discipline: each channel can carry its own profile, each signal must pass validation, and each result stays visible for review."
+        })
+      ),
+      el(
+        "div",
+        { className: "operations-grid" },
+        ...operationsMetrics.map(([metric, body]) => el("article", {}, el("strong", { text: metric }), el("span", { text: body })))
+      )
+    )
   );
 }
 
@@ -222,7 +269,7 @@ function renderWorkflow(): HTMLElement {
   return el(
     "section",
     { className: "section", id: "how-it-works" },
-    sectionHeading("Workflow", "From Telegram message to controlled MT5 execution.", "The copier is designed around a clear trading operations flow: connect, monitor, validate, execute, and review every result."),
+    sectionHeading("Workflow", "From Telegram message to controlled MT5 execution.", "A measured operating flow keeps automation transparent from the first connection test through every logged retcode."),
     el(
       "div",
       { className: "workflow-grid" },
@@ -238,9 +285,9 @@ function renderFeatures(): HTMLElement {
     el(
       "div",
       { className: "feature-copy" },
-      el("p", { className: "eyebrow", text: "What is included" }),
-      el("h2", { text: "Built for signal copying with operational visibility." }),
-      el("p", { text: "The app combines automation with controls that matter before any trade is sent. It keeps raw messages, parsed signals, live prices, validation outcomes, MT5 retcodes, tickets, and error reasons visible." }),
+      el("p", { className: "eyebrow", text: "Capability suite" }),
+      el("h2", { text: "A trading operations workspace, not a black-box copier." }),
+      el("p", { text: "The app combines execution automation with the controls, policies, and logs an operator needs before trusting any signal workflow." }),
       el("a", { className: "text-link", href: "#pricing", text: "Compare plans" })
     ),
     el("div", { className: "feature-list" }, ...features.map(([title, body]) => el("article", {}, el("h3", { text: title }), el("p", { text: body }))))
@@ -250,13 +297,13 @@ function renderFeatures(): HTMLElement {
 function renderProof(): HTMLElement {
   return el(
     "section",
-    { className: "section proof-section" },
+    { className: "section proof-section", id: "security" },
     el(
       "div",
       { className: "proof-panel" },
-      el("p", { className: "eyebrow", text: "Safety posture" }),
-      el("h2", { text: "Start on demo, review every result, then harden for production." }),
-      el("p", { text: "This MVP is intentionally demo-first. Before trading real funds, configure broker-specific symbols, verify filling modes, expand grammar coverage, and test every signal provider with conservative limits." })
+      el("p", { className: "eyebrow", text: "Risk and readiness" }),
+      el("h2", { text: "Built for disciplined rollout before production trading." }),
+      el("p", { text: "The MVP is intentionally demo-first. Broker-specific mapping, filling-mode validation, and provider testing should be completed before any real-money deployment." })
     ),
     el("div", { className: "proof-metrics", ariaLabel: "Safety controls" }, ...proofMetrics.map(([metric, body]) => el("div", {}, el("strong", { text: metric }), el("span", { text: body }))))
   );
@@ -266,7 +313,7 @@ function renderPricing(): HTMLElement {
   return el(
     "section",
     { className: "section", id: "pricing" },
-    sectionHeading("Pricing", "Simple plans for testing, scaling, and managed deployment.", "Choose the package that matches how much setup and support you want around the copier."),
+    sectionHeading("Pricing", "Plans for pilots, operators, and managed rollouts.", "Choose the package that matches the number of channels, support expectations, and deployment discipline you need."),
     el(
       "div",
       { className: "pricing-grid" },
@@ -299,7 +346,7 @@ function renderCta(): HTMLElement {
   return el(
     "section",
     { className: "cta-section" },
-    el("div", {}, el("p", { className: "eyebrow", text: "Ready for demo testing" }), el("h2", { text: "Launch with controls before you scale automation." })),
+    el("div", {}, el("p", { className: "eyebrow", text: "Ready for a controlled pilot" }), el("h2", { text: "Launch with governance before you scale signal automation." })),
     el("a", { className: "button button-primary", href: `mailto:sales@example.com?subject=${encodeURIComponent(`${mailSubject} demo`)}`, text: "Request Access" })
   );
 }
@@ -308,7 +355,7 @@ function renderFooter(): HTMLElement {
   return el(
     "footer",
     { className: "site-footer" },
-    el("p", { text: `© ${new Date().getFullYear()} Telegram to MT5 Copier. All rights reserved.` }),
+    el("p", { text: `(c) ${new Date().getFullYear()} Telegram to MT5 Copier. All rights reserved.` }),
     el("p", { text: "Trading is risky. This product is not financial advice and does not guarantee performance." })
   );
 }
@@ -332,7 +379,7 @@ function renderApp(): void {
 
   app.append(
     renderHeader(),
-    el("main", { id: "top" }, renderHero(), renderTrustStrip(), renderWorkflow(), renderFeatures(), renderProof(), renderPricing(), renderFaq(), renderCta()),
+    el("main", { id: "top" }, renderHero(), renderTrustStrip(), renderOperations(), renderWorkflow(), renderFeatures(), renderProof(), renderPricing(), renderFaq(), renderCta()),
     renderFooter()
   );
 }
