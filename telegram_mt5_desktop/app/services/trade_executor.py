@@ -200,6 +200,19 @@ class TradeExecutor:
 
     def _validate_and_execute(self, signal_id: int, signal, allow_pending: bool = True):
         profile = self.database.get_channel_profile(signal.source_channel)
+
+        # Apply per-channel overrides
+        if profile and profile["reverse_signal"]:
+            if signal.direction == "BUY":
+                signal.direction = "SELL"
+            elif signal.direction == "SELL":
+                signal.direction = "BUY"
+        if profile and profile["disable_sl"]:
+            signal.sl = 0.0
+        if profile and profile["disable_tp"]:
+            signal.tp = 0.0
+            signal.tp_levels = []
+
         tp_levels = self._tp_levels_for_signal(signal, profile)
         lot_plan = self._lot_plan(profile, len(tp_levels))
         risk_settings = self.risk.settings.all_risk_settings()

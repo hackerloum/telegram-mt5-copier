@@ -20,6 +20,9 @@ type Channel = {
   tp_mode: string;
   lot_mode: string;
   execution_mode: string;
+  reverse_signal: number;
+  disable_sl: number;
+  disable_tp: number;
 };
 
 type Edits = Record<number, Partial<Channel>>;
@@ -46,6 +49,9 @@ export default function Channels() {
       tp_mode: edits[ch.id]?.tp_mode ?? ch.tp_mode,
       lot_mode: edits[ch.id]?.lot_mode ?? ch.lot_mode,
       execution_mode: edits[ch.id]?.execution_mode ?? ch.execution_mode,
+      reverse_signal: !!(edits[ch.id]?.reverse_signal ?? ch.reverse_signal),
+      disable_sl:     !!(edits[ch.id]?.disable_sl ?? ch.disable_sl),
+      disable_tp:     !!(edits[ch.id]?.disable_tp ?? ch.disable_tp),
     }));
     saveProfiles.mutate(profiles, { onSuccess: () => setEdits({}) });
   }
@@ -90,7 +96,7 @@ export default function Channels() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-muted-foreground text-xs uppercase tracking-wide">
-                  {["On", "Channel", "Lot", "Max TP", "Expiry min", "TP mode", "Lot mode", "Execution", ""].map(h => (
+                  {["On", "Channel", "Lot", "Max TP", "Expiry min", "TP mode", "Lot mode", "Execution", "Reverse", "No SL", "No TP", ""].map(h => (
                     <th key={h} className="px-4 py-2.5 text-left font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -173,6 +179,24 @@ export default function Channels() {
                         </SelectContent>
                       </Select>
                     </td>
+                    <td className="px-3 py-2 text-center">
+                      <Switch
+                        checked={!!(edits[ch.id]?.reverse_signal ?? ch.reverse_signal)}
+                        onCheckedChange={v => patch(ch.id, "reverse_signal", v ? 1 : 0)}
+                      />
+                    </td>
+                    <td className="px-3 py-2 text-center">
+                      <Switch
+                        checked={!!(edits[ch.id]?.disable_sl ?? ch.disable_sl)}
+                        onCheckedChange={v => patch(ch.id, "disable_sl", v ? 1 : 0)}
+                      />
+                    </td>
+                    <td className="px-3 py-2 text-center">
+                      <Switch
+                        checked={!!(edits[ch.id]?.disable_tp ?? ch.disable_tp)}
+                        onCheckedChange={v => patch(ch.id, "disable_tp", v ? 1 : 0)}
+                      />
+                    </td>
                     <td className="px-4 py-2">
                       <Button
                         variant="ghost"
@@ -187,7 +211,7 @@ export default function Channels() {
                 ))}
                 {(channels as Channel[]).length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-4 py-10 text-center text-muted-foreground text-sm">
+                    <td colSpan={12} className="px-4 py-10 text-center text-muted-foreground text-sm">
                       No channels added yet
                     </td>
                   </tr>

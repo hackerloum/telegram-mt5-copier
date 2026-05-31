@@ -124,6 +124,9 @@ class Database:
             "execution_mode",
             "TEXT NOT NULL DEFAULT 'multi_order'",
         )
+        self._add_column(cur, "channels", "reverse_signal", "INTEGER NOT NULL DEFAULT 0")
+        self._add_column(cur, "channels", "disable_sl", "INTEGER NOT NULL DEFAULT 0")
+        self._add_column(cur, "channels", "disable_tp", "INTEGER NOT NULL DEFAULT 0")
 
     def _add_column(self, cur: sqlite3.Cursor, table: str, column: str, definition: str) -> None:
         columns = [
@@ -178,39 +181,35 @@ class Database:
     def update_channel_profile(
         self,
         channel_id: int,
-        lot_override: float | None,
+        lot_override,
         max_trades_per_signal: int,
         pending_expiry_minutes: int,
         tp_mode: str,
         lot_mode: str,
-        execution_mode: str = "multi_order",
+        execution_mode: str,
+        reverse_signal: bool = False,
+        disable_sl: bool = False,
+        disable_tp: bool = False,
     ) -> None:
         with self._lock:
             self._conn.execute(
-                """
-                UPDATE channels
-                SET lot_override = ?, max_trades_per_signal = ?,
-                    pending_expiry_minutes = ?, tp_mode = ?, lot_mode = ?,
-                    execution_mode = ?
-                WHERE id = ?
-                """,
-                (
-                    lot_override,
-                    max_trades_per_signal,
-                    pending_expiry_minutes,
-                    tp_mode,
-                    lot_mode,
-                    execution_mode,
-                    channel_id,
-                ),
+                """UPDATE channels SET
+                     lot_override=?, max_trades_per_signal=?, pending_expiry_minutes=?,
+                     tp_mode=?, lot_mode=?, execution_mode=?,
+                     reverse_signal=?, disable_sl=?, disable_tp=?
+                   WHERE id=?""",
+                (lot_override, max_trades_per_signal, pending_expiry_minutes,
+                 tp_mode, lot_mode, execution_mode,
+                 int(reverse_signal), int(disable_sl), int(disable_tp),
+                 channel_id),
             )
             self._conn.commit()
 
     def list_channels(self, enabled_only: bool = False) -> list[sqlite3.Row]:
         sql = """
             SELECT id, identifier, enabled, lot_override, max_trades_per_signal,
-                   pending_expiry_minutes, tp_mode, lot_mode
-                   , execution_mode
+                   pending_expiry_minutes, tp_mode, lot_mode, execution_mode,
+                   reverse_signal, disable_sl, disable_tp
             FROM channels
         """
         params: Iterable = ()
@@ -230,8 +229,8 @@ class Database:
             return self._conn.execute(
                 f"""
                 SELECT id, identifier, enabled, lot_override, max_trades_per_signal,
-                       pending_expiry_minutes, tp_mode, lot_mode
-                       , execution_mode
+                       pending_expiry_minutes, tp_mode, lot_mode, execution_mode,
+                       reverse_signal, disable_sl, disable_tp
                 FROM channels
                 WHERE identifier IN ({placeholders})
                 LIMIT 1

@@ -17,6 +17,9 @@ class ProfileUpdate(BaseModel):
     tp_mode: str
     lot_mode: str
     execution_mode: str
+    reverse_signal: bool = False
+    disable_sl: bool = False
+    disable_tp: bool = False
 
 
 @router.get("/channels")
@@ -36,6 +39,7 @@ def save_profiles(profiles: list[ProfileUpdate]):
         database.update_channel_profile(
             p.id, p.lot_override, p.max_trades_per_signal,
             p.pending_expiry_minutes, p.tp_mode, p.lot_mode, p.execution_mode,
+            p.reverse_signal, p.disable_sl, p.disable_tp,
         )
     return {"ok": True}
 
