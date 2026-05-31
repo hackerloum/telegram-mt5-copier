@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "./client";
+import { notify } from "@/lib/notify";
 
 const errMsg = (e: unknown) =>
   e instanceof Error ? e.message : "Request failed";
@@ -27,8 +28,10 @@ export const useStartCopier = () => {
     mutationFn: () => api.post("/copier/start").then(r => r.data),
     onSuccess: (d: { ok: boolean; message?: string }) => {
       qc.invalidateQueries({ queryKey: ["status"] });
-      if (d?.ok) toast.success(d.message ?? "Copier started");
-      else toast.error(d.message ?? "Copier failed to start");
+      if (d?.ok) {
+        toast.success(d.message ?? "Copier started");
+        notify("TG-MT5 Copier", "Copier started — monitoring channels");
+      } else toast.error(d.message ?? "Copier failed to start");
     },
     onError: (e: unknown) => toast.error(errMsg(e)),
   });
@@ -37,7 +40,11 @@ export const useStopCopier = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.post("/copier/stop").then(r => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["status"] }); toast.info("Copier stopped"); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["status"] });
+      toast.info("Copier stopped");
+      notify("TG-MT5 Copier", "Copier stopped");
+    },
     onError: (e: unknown) => toast.error(errMsg(e)),
   });
 };
