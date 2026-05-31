@@ -36,6 +36,9 @@ DEFAULT_SETTINGS = {
     "telegram_alerts_enabled": "false",
     "telegram_bot_token": "",
     "telegram_alert_chat_id": "",
+    "ai_enabled": "false",
+    "claude_api_key": "",
+    "ai_min_score": "6",
 }
 
 
@@ -77,6 +80,9 @@ class SettingsService:
             "telegram_alerts_enabled": os.getenv("TELEGRAM_ALERTS_ENABLED"),
             "telegram_bot_token": os.getenv("TELEGRAM_BOT_TOKEN"),
             "telegram_alert_chat_id": os.getenv("TELEGRAM_ALERT_CHAT_ID"),
+            "ai_enabled": os.getenv("AI_ENABLED"),
+            "claude_api_key": os.getenv("CLAUDE_API_KEY"),
+            "ai_min_score": os.getenv("AI_MIN_SCORE"),
         }
         for key, default in DEFAULT_SETTINGS.items():
             current = self.database.get_setting(key)
@@ -140,6 +146,9 @@ class SettingsService:
             "telegram_alerts_enabled": self.get_bool("telegram_alerts_enabled", False),
             "telegram_bot_token": self.get("telegram_bot_token", ""),
             "telegram_alert_chat_id": self.get("telegram_alert_chat_id", ""),
+            "ai_enabled": self.get_bool("ai_enabled", False),
+            "claude_api_key": self.get("claude_api_key", ""),
+            "ai_min_score": self.get_int("ai_min_score", 6),
         }
 
     @staticmethod

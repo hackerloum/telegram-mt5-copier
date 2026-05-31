@@ -71,20 +71,64 @@ class TradeExecutor:
             )
             return TradeResult(False, "Duplicate signal text seen recently", raw_result=f"signal_id={signal_id}")
 
+        # ── AI analysis (when enabled) ────────────────────────────────
+        ai_score: int | None = None
+        ai_reason: str | None = None
+        ai_result: dict | None = None
+
+        if self.risk.settings.get_bool("ai_enabled", False):
+            api_key = self.risk.settings.get("claude_api_key", "")
+            min_score = self.risk.settings.get_int("ai_min_score", 6)
+            if api_key:
+                try:
+                    from app.services.ai_service import AIService
+                    ai_svc = AIService(api_key)
+                    ai_result = ai_svc.analyze_signal(raw_text)
+                    ai_score = int(ai_result.get("score", 0))
+                    ai_reason = ai_result.get("score_reason", "")
+
+                    if not ai_result.get("is_valid", True):
+                        signal_id = self.database.log_signal(
+                            channel, message_id, raw_text, None, None,
+                            "AI: not a trading signal", None, None,
+                            f"AI classified as non-signal (score {ai_score}/10): {ai_reason}",
+                            "failed", ai_score=ai_score, ai_reason=ai_reason,
+                        )
+                        return TradeResult(False, f"AI: not a trading signal (score {ai_score}/10)")
+
+                    if ai_score < min_score:
+                        signal_id = self.database.log_signal(
+                            channel, message_id, raw_text, None, None,
+                            f"AI score {ai_score}/10 below threshold {min_score}",
+                            None, None,
+                            f"{ai_reason}",
+                            "failed", ai_score=ai_score, ai_reason=ai_reason,
+                        )
+                        return TradeResult(
+                            False,
+                            f"AI score {ai_score}/10 below threshold {min_score}: {ai_reason}",
+                        )
+                except Exception as exc:
+                    # API error — fall back to regex parser silently
+                    import logging
+                    logging.getLogger(__name__).warning(
+                        "AI analysis failed, falling back to regex: %s", exc
+                    )
+                    ai_result = None
+                    ai_score = None
+                    ai_reason = None
+
+        # ── Parse signal (AI result or regex fallback) ────────────────
         try:
-            signal = self.parser.parse(raw_text, channel, message_id)
+            if ai_result and ai_result.get("is_valid") and ai_result.get("direction") and ai_result.get("symbol"):
+                signal = self._signal_from_ai(raw_text, channel, message_id, ai_result)
+            else:
+                signal = self.parser.parse(raw_text, channel, message_id)
         except ValueError as exc:
             signal_id = self.database.log_signal(
-                channel,
-                message_id,
-                raw_text,
-                None,
-                None,
-                "Parse failed",
-                None,
-                None,
-                str(exc),
-                "failed",
+                channel, message_id, raw_text, None, None,
+                "Parse failed", None, None, str(exc), "failed",
+                ai_score=ai_score, ai_reason=ai_reason,
             )
             return TradeResult(False, str(exc), raw_result=f"signal_id={signal_id}")
 
@@ -101,6 +145,8 @@ class TradeExecutor:
             None,
             None,
             "pending",
+            ai_score=ai_score,
+            ai_reason=ai_reason,
         )
 
         return self._validate_and_execute(signal_id, signal)
@@ -391,6 +437,45 @@ class TradeExecutor:
             ticket=order_results[-1]["ticket"] if order_results else None,
             price=live_price,
             raw_result=str([result["raw"] for result in order_results]),
+        )
+
+    def _signal_from_ai(self, raw_text: str, channel, message_id, ai: dict):
+        """Build a Signal object from AI-parsed fields."""
+        from app.utils.symbol_normalizer import normalize_symbol
+        from app.models.signal import Signal
+
+        direction = str(ai.get("direction", "")).upper()
+        symbol = normalize_symbol(str(ai.get("symbol", "")))
+        sl = float(ai["sl"]) if ai.get("sl") else None
+        tp_levels_raw = ai.get("tp_levels") or []
+        tp_levels = [float(t) for t in tp_levels_raw if t]
+        tp = tp_levels[0] if tp_levels else None
+
+        if not direction or direction not in ("BUY", "SELL"):
+            raise ValueError("AI returned invalid direction")
+        if not symbol:
+            raise ValueError("AI returned empty symbol")
+        if not sl:
+            raise ValueError("Signal rejected: SL is required")
+        if not tp_levels:
+            raise ValueError("Signal rejected: TP is required")
+
+        entry_low = float(ai["entry_low"]) if ai.get("entry_low") else None
+        entry_high = float(ai["entry_high"]) if ai.get("entry_high") else None
+        if not entry_low and ai.get("entry"):
+            entry_low = entry_high = float(ai["entry"])
+
+        return Signal(
+            raw_text=raw_text,
+            direction=direction,
+            symbol=symbol,
+            sl=sl,
+            tp=tp,
+            tp_levels=tp_levels,
+            entry_low=entry_low,
+            entry_high=entry_high,
+            source_channel=channel,
+            telegram_message_id=message_id,
         )
 
     def _apply_symbol_mapping(self, signal) -> None:

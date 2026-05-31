@@ -127,6 +127,8 @@ class Database:
         self._add_column(cur, "channels", "reverse_signal", "INTEGER NOT NULL DEFAULT 0")
         self._add_column(cur, "channels", "disable_sl", "INTEGER NOT NULL DEFAULT 0")
         self._add_column(cur, "channels", "disable_tp", "INTEGER NOT NULL DEFAULT 0")
+        self._add_column(cur, "signals", "ai_score", "INTEGER")
+        self._add_column(cur, "signals", "ai_reason", "TEXT")
 
     def _add_column(self, cur: sqlite3.Cursor, table: str, column: str, definition: str) -> None:
         columns = [
@@ -316,6 +318,8 @@ class Database:
         order_ticket: int | None,
         error_reason: str | None,
         status: str,
+        ai_score: int | None = None,
+        ai_reason: str | None = None,
     ) -> int:
         with self._lock:
             cur = self._conn.execute(
@@ -323,8 +327,8 @@ class Database:
                 INSERT OR IGNORE INTO signals(
                     telegram_channel, telegram_message_id, raw_text, parsed_signal,
                     live_price, validation_result, mt5_retcode, order_ticket,
-                    error_reason, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    error_reason, status, ai_score, ai_reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     telegram_channel,
@@ -337,6 +341,8 @@ class Database:
                     order_ticket,
                     error_reason,
                     status,
+                    ai_score,
+                    ai_reason,
                 ),
             )
             self._conn.commit()
