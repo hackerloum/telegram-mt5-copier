@@ -39,6 +39,13 @@ DEFAULT_SETTINGS = {
     "ai_enabled": "false",
     "claude_api_key": "",
     "ai_min_score": "6",
+    "telegram_proxy_enabled": "false",
+    "telegram_proxy_type": "socks5",
+    "telegram_proxy_host": "",
+    "telegram_proxy_port": "0",
+    "telegram_proxy_secret": "",
+    "telegram_proxy_user": "",
+    "telegram_proxy_password": "",
 }
 
 
@@ -149,6 +156,13 @@ class SettingsService:
             "ai_enabled": self.get_bool("ai_enabled", False),
             "claude_api_key": self.get("claude_api_key", ""),
             "ai_min_score": self.get_int("ai_min_score", 6),
+            "telegram_proxy_enabled": self.get_bool("telegram_proxy_enabled", False),
+            "telegram_proxy_type": self.get("telegram_proxy_type", "socks5"),
+            "telegram_proxy_host": self.get("telegram_proxy_host", ""),
+            "telegram_proxy_port": self.get_int("telegram_proxy_port", 0),
+            "telegram_proxy_secret": self.get("telegram_proxy_secret", ""),
+            "telegram_proxy_user": self.get("telegram_proxy_user", ""),
+            "telegram_proxy_password": self.get("telegram_proxy_password", ""),
         }
 
     @staticmethod

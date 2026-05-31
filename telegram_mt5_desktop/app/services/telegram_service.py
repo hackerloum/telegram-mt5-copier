@@ -29,6 +29,49 @@ class TelegramService:
         self.last_error = ""
         self.startup_message = ""
         self.seen_message_keys: set[tuple[int, int]] = set()
+        # Optional proxy settings (set by the app before connecting)
+        self.proxy_settings: dict | None = None
+
+    def _build_client(self):
+        """
+        Create a TelegramClient, applying a proxy if one is configured.
+        Supports SOCKS5 and MTProto proxies (for use on networks that
+        block Telegram via DPI).
+        """
+        if TelegramClient is None:
+            raise RuntimeError("Telethon package is not installed")
+
+        proxy = self.proxy_settings or {}
+        if proxy.get("enabled") and proxy.get("host") and proxy.get("port"):
+            ptype = str(proxy.get("type", "socks5")).lower()
+            host = proxy["host"]
+            port = int(proxy["port"])
+
+            if ptype == "mtproto":
+                # MTProto proxy: (host, port, secret)
+                from telethon.network import ConnectionTcpMTProxyRandomizedIntermediate
+                secret = proxy.get("secret", "")
+                return TelegramClient(
+                    self.session_name, self.api_id, self.api_hash,
+                    connection=ConnectionTcpMTProxyRandomizedIntermediate,
+                    proxy=(host, port, secret),
+                )
+            else:
+                # SOCKS5 proxy via python-socks
+                import socks  # provided by python-socks
+                user = proxy.get("user") or None
+                pwd = proxy.get("password") or None
+                if user and pwd:
+                    proxy_tuple = (socks.SOCKS5, host, port, True, user, pwd)
+                else:
+                    proxy_tuple = (socks.SOCKS5, host, port)
+                return TelegramClient(
+                    self.session_name, self.api_id, self.api_hash,
+                    proxy=proxy_tuple,
+                )
+
+        # No proxy
+        return TelegramClient(self.session_name, self.api_id, self.api_hash)
 
     async def _disconnect_client(self):
         if not self.client:
@@ -45,7 +88,7 @@ class TelegramService:
             raise RuntimeError("Telethon package is not installed")
         if not self.has_credentials():
             raise RuntimeError("Telegram API ID and API hash are required in .env")
-        self.client = TelegramClient(self.session_name, self.api_id, self.api_hash)
+        self.client = self._build_client()
         await self.client.start()
         return await self.client.is_user_authorized()
 
