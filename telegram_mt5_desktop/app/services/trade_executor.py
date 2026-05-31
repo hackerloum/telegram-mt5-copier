@@ -34,7 +34,11 @@ class TradeExecutor:
         self._lock = threading.Lock()
 
     def handle_message(self, raw_text: str, channel: str | None, message_id: int | None):
-        confidence_reason = self._confidence_reject_reason(raw_text)
+        ai_enabled = self.risk.settings.get_bool("ai_enabled", False)
+        # When AI is enabled, let the AI judge validity instead of the dumb
+        # BUY/SELL keyword pre-filter (so messy signals like "Gold long 2340"
+        # still reach the AI).
+        confidence_reason = self._confidence_reject_reason(raw_text, ai_enabled)
         if confidence_reason:
             signal_id = self.database.log_signal(
                 channel,
@@ -483,13 +487,20 @@ class TradeExecutor:
         if mapped:
             signal.symbol = mapped
 
-    def _confidence_reject_reason(self, raw_text: str) -> str | None:
-        text = raw_text.lower()
-        if not any(word in text for word in ("buy", "sell")):
-            return "No BUY or SELL text found"
+    def _confidence_reject_reason(self, raw_text: str, ai_enabled: bool = False) -> str | None:
+        text = raw_text.lower().strip()
+        # Always ignore trade-management chatter (not new entry signals)
         for marker in self.IGNORE_TEXT_MARKERS:
             if marker in text:
                 return f"Ignored signal text containing '{marker}'"
+        if ai_enabled:
+            # Let the AI decide validity — only skip trivially short/empty noise
+            if len(text) < 6:
+                return "Message too short to be a signal"
+            return None
+        # Regex mode: require an explicit BUY/SELL keyword
+        if not any(word in text for word in ("buy", "sell")):
+            return "No BUY or SELL text found"
         return None
 
     def _tp_levels_for_signal(self, signal, profile) -> list[float]:
