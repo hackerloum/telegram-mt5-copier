@@ -1,8 +1,13 @@
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use tauri::Manager;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::menu::{Menu, MenuItem};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct ServerState {
     child: Mutex<Option<Child>>,
@@ -73,7 +78,14 @@ fn build_server_command() -> Option<Command> {
         "--port", "8765",
         "--host", "127.0.0.1",
     ])
-    .current_dir(&server_dir);
+    .current_dir(&server_dir)
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+
+    // Hide the console window on Windows
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
     Some(cmd)
 }
 
