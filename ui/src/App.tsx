@@ -4,6 +4,7 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { Header } from "@/components/layout/Header";
 import { Toaster } from "@/components/ui/sonner";
 import { SetupGuard } from "@/components/SetupGuard";
+import { UpdateChecker } from "@/components/UpdateChecker";
 
 const Dashboard     = lazy(() => import("@/pages/Dashboard"));
 const Channels      = lazy(() => import("@/pages/Channels"));
@@ -31,6 +32,7 @@ function PageLoader() {
 export default function App() {
   return (
     <SetupGuard>
+      <UpdateChecker />
       <div className="flex h-screen overflow-hidden bg-background">
         <Sidebar />
         <div className="flex flex-col flex-1 overflow-hidden">
