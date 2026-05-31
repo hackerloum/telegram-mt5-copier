@@ -447,6 +447,25 @@ function renderApp(): void {
   preload.as = "image";
   document.head.append(preload);
 
+  // Inter webfont for premium typography
+  const fontPre1 = document.createElement("link");
+  fontPre1.rel = "preconnect";
+  fontPre1.href = "https://fonts.googleapis.com";
+  const fontPre2 = document.createElement("link");
+  fontPre2.rel = "preconnect";
+  fontPre2.href = "https://fonts.gstatic.com";
+  fontPre2.crossOrigin = "anonymous";
+  const fontCss = document.createElement("link");
+  fontCss.rel = "stylesheet";
+  fontCss.href =
+    "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap";
+  document.head.append(fontPre1, fontPre2, fontCss);
+
+  const themeColor = document.createElement("meta");
+  themeColor.name = "theme-color";
+  themeColor.content = "#060910";
+  document.head.append(themeColor);
+
   const app = document.querySelector<HTMLDivElement>("#app");
   if (!app) throw new Error("App mount node is missing");
 
@@ -455,6 +474,34 @@ function renderApp(): void {
     el("main", { id: "top" }, renderHero(), renderTrustStrip(), renderOperations(), renderWorkflow(), renderAi(), renderFeatures(), renderProof(), renderPricing(), renderFaq(), renderCta()),
     renderFooter()
   );
+
+  setupScrollReveal();
+}
+
+function setupScrollReveal(): void {
+  const targets = Array.from(
+    document.querySelectorAll<HTMLElement>("main > section, .site-footer")
+  );
+  if (!("IntersectionObserver" in window)) return;
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("in-view");
+          observer.unobserve(entry.target);
+        }
+      }
+    },
+    { threshold: 0.12, rootMargin: "0px 0px -8% 0px" }
+  );
+
+  targets.forEach((node, index) => {
+    // Keep the hero (first section) visible immediately
+    if (index === 0) return;
+    node.classList.add("reveal");
+    observer.observe(node);
+  });
 }
 
 renderApp();
