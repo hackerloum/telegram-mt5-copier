@@ -228,6 +228,8 @@ export const useVPSScript = () =>
 export function useSetupStatus() {
   return useQuery({
     queryKey: ["setup-status"],
+    retry: 0,        // SetupGuard retries on its own timer — don't double-retry
+    staleTime: 0,    // always re-fetch when invalidated
     queryFn: () =>
       api.get("/setup/status").then(
         (r) =>
@@ -239,7 +241,6 @@ export function useSetupStatus() {
             session_name: string;
           }
       ),
-    staleTime: 30_000,
   });
 }
 
