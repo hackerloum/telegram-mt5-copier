@@ -219,20 +219,81 @@ function renderHero(): HTMLElement {
       ),
       stats
     ),
-    el(
-      "figure",
-      { className: "hero-visual" },
-      el("img", {
-        src: "/assets/telegram-mt5-copier-hero.png",
-        alt: "Desktop dashboard mockup for Telegram to MT5 Copier showing MT5 connection, Telegram connection, risk controls, signal log, open positions, and trial analytics."
-      }),
+    renderHeroMock()
+  );
+}
+
+function renderHeroMock(): HTMLElement {
+  // Mini stat cards
+  const statCards: ReadonlyArray<readonly [string, string, boolean]> = [
+    ["Balance", "$24,180", false],
+    ["Today P/L", "+$612.40", true],
+    ["Win rate", "73%", false]
+  ];
+  const stats = el(
+    "div",
+    { className: "mock-stats" },
+    ...statCards.map(([label, value, up]) =>
       el(
-        "figcaption",
-        { className: "hero-caption" },
-        el("span", { text: "Live operations view" }),
-        el("strong", { text: "Risk, pending entries, signals, positions, and trial analytics in one workspace." })
+        "div",
+        { className: "mock-stat" },
+        el("span", { className: "mock-stat-label", text: label }),
+        el("strong", { className: up ? "mock-stat-value up" : "mock-stat-value", text: value })
       )
     )
+  );
+
+  // Bar chart
+  const heights = [38, 52, 44, 63, 57, 72, 66, 81, 74, 90, 85, 96];
+  const bars = el("div", { className: "mock-bars" });
+  heights.forEach((h) => {
+    const bar = el("span", { className: "mock-bar" });
+    bar.style.height = `${h}%`;
+    bars.append(bar);
+  });
+  const chart = el(
+    "div",
+    { className: "mock-chart" },
+    el(
+      "div",
+      { className: "mock-chart-head" },
+      el("span", { className: "mock-chart-title", text: "Daily P/L" }),
+      el("span", { className: "mock-chip up", text: "▲ 7-day +18.4%" })
+    ),
+    bars
+  );
+
+  // Signal log rows
+  const rows: ReadonlyArray<readonly [string, string, boolean, string, string]> = [
+    ["XAUUSD", "BUY", true, "9", "score-hi"],
+    ["EURUSD", "SELL", false, "7", "score-mid"],
+    ["GBPJPY", "BUY", true, "8", "score-hi"],
+    ["US30", "SELL", false, "4", "score-lo"]
+  ];
+  const log = el(
+    "div",
+    { className: "mock-log" },
+    el(
+      "div",
+      { className: "mock-log-head" },
+      el("span", { className: "mock-chart-title", text: "Signal Log" }),
+      el("span", { className: "mock-chip", text: "AI scoring on" })
+    ),
+    ...rows.map(([sym, side, buy, score, cls]) =>
+      el(
+        "div",
+        { className: "mock-row" },
+        el("span", { className: "mock-sym", text: sym }),
+        el("span", { className: buy ? "mock-side buy" : "mock-side sell", text: side }),
+        el("span", { className: `mock-score ${cls}`, text: `${score}/10` })
+      )
+    )
+  );
+
+  return el(
+    "figure",
+    { className: "hero-visual", ariaLabel: "TG to MT5 Copier dashboard" },
+    el("div", { className: "app-mock" }, stats, chart, log)
   );
 }
 
@@ -440,12 +501,6 @@ function renderApp(): void {
   metaDescription.name = "description";
   metaDescription.content = "Copy Telegram trading signals to MetaTrader 5 automatically, with AI signal scoring, per-channel risk rules, and pro-grade risk management. Runs 100% on your PC.";
   document.head.append(metaDescription);
-
-  const preload = document.createElement("link");
-  preload.rel = "preload";
-  preload.href = "/assets/telegram-mt5-copier-hero.png";
-  preload.as = "image";
-  document.head.append(preload);
 
   // Inter webfont for premium typography
   const fontPre1 = document.createElement("link");
