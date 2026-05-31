@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "tg-mt5-copier",
+  "productName": "TG-MT5 Copier",
   "version": "0.1.0",
   "identifier": "com.tg-mt5-copier.app",
   "build": {
@@ -28,15 +28,22 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "externalBin": [
-      "binaries/server"
-    ],
+    "externalBin": ["binaries/server"],
+    "publisher": "TG-MT5 Copier",
+    "copyright": "Copyright © 2026",
+    "longDescription": "Automatically copy Telegram trading signals to MetaTrader 5.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "displayLanguageSelector": false,
+        "installMode": "currentUser"
+      }
+    }
   }
 }
