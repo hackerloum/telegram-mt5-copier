@@ -26,6 +26,25 @@ async def _pending_loop():
             database.log_error("pending_loop", str(exc))
 
 
+# Per-symbol ATR cache: symbol -> (atr_value, computed_at_monotonic)
+_atr_cache: dict[str, tuple[float, float]] = {}
+_ATR_TTL = 60.0  # seconds — recompute volatility at most once a minute per symbol
+
+
+def _cached_atr(symbol: str, period: int) -> float | None:
+    """Return a recent ATR for the symbol, recomputing at most once per minute."""
+    import time as _time
+    now = _time.monotonic()
+    cached = _atr_cache.get(symbol)
+    if cached and (now - cached[1]) < _ATR_TTL:
+        return cached[0]
+    value = mt5.atr(symbol, period=period)
+    if value is not None and value > 0:
+        _atr_cache[symbol] = (value, now)
+        return value
+    return cached[0] if cached else None
+
+
 async def _automation_loop():
     """Apply breakeven, trailing stop, and partial closes every 5 s."""
     while True:
@@ -48,6 +67,7 @@ async def _automation_loop():
 
             for position in open_positions:
                 ticket = int(position.get("ticket", 0))
+                symbol = str(position.get("symbol", ""))
                 open_price = float(position.get("price_open", 0.0))
                 current = float(position.get("price_current", 0.0))
                 sl = float(position.get("sl", 0.0))
@@ -55,15 +75,35 @@ async def _automation_loop():
                 is_buy = int(position.get("type", 0)) == 0
                 profit_distance = current - open_price if is_buy else open_price - current
 
-                if risk["breakeven_enabled"] and profit_distance >= risk["breakeven_trigger_points"]:
-                    should_move = (is_buy and sl < open_price) or (
-                        (not is_buy) and (sl == 0 or sl > open_price)
-                    )
-                    if should_move:
-                        await loop.run_in_executor(
+                if risk["breakeven_enabled"]:
+                    # Determine trigger distance and the profit buffer to lock in.
+                    if str(risk["breakeven_mode"]).lower() == "adaptive":
+                        atr = await loop.run_in_executor(
                             None,
-                            lambda t=ticket, op=open_price, tp_=tp: mt5.modify_position_sltp(t, op, tp_),
+                            lambda s=symbol: _cached_atr(s, int(risk["breakeven_atr_period"])),
                         )
+                        if atr and atr > 0:
+                            be_trigger = atr * float(risk["breakeven_atr_multiplier"])
+                            be_lock = atr * float(risk["breakeven_lock_atr"])
+                        else:
+                            # Volatility unavailable — fall back to the fixed trigger
+                            be_trigger = float(risk["breakeven_trigger_points"])
+                            be_lock = 0.0
+                    else:
+                        be_trigger = float(risk["breakeven_trigger_points"])
+                        be_lock = 0.0
+
+                    if profit_distance >= be_trigger and be_trigger > 0:
+                        # Lock entry (+ a small volatility-scaled buffer in profit direction)
+                        be_sl = open_price + be_lock if is_buy else open_price - be_lock
+                        should_move = (is_buy and sl < be_sl) or (
+                            (not is_buy) and (sl == 0 or sl > be_sl)
+                        )
+                        if should_move:
+                            await loop.run_in_executor(
+                                None,
+                                lambda t=ticket, ns=be_sl, tp_=tp: mt5.modify_position_sltp(t, ns, tp_),
+                            )
 
                 if risk["trailing_enabled"] and profit_distance >= risk["trailing_start_points"]:
                     dist = risk["trailing_distance_points"]

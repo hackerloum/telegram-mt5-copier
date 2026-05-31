@@ -100,7 +100,29 @@ export default function RiskSettings() {
 
       <Section title="Breakeven & Trailing Stop">
         <Toggle label="Breakeven enabled"  k="breakeven_enabled" />
-        <Field  label="Breakeven trigger (points)"   k="breakeven_trigger_points"  type="number" />
+        <div className="flex items-center justify-between py-1">
+          <div>
+            <p className="text-sm font-medium text-foreground">Adaptive break-even</p>
+            <p className="text-xs text-muted-foreground">
+              Trigger based on market volatility (ATR) instead of a fixed distance
+            </p>
+          </div>
+          <Switch
+            checked={String(form["breakeven_mode"] ?? "fixed") === "adaptive"}
+            onCheckedChange={v => setField("breakeven_mode", v ? "adaptive" : "fixed")}
+          />
+        </div>
+
+        {String(form["breakeven_mode"] ?? "fixed") === "adaptive" ? (
+          <>
+            <Field label="ATR period (bars)"        k="breakeven_atr_period"      type="number" />
+            <Field label="Trigger × ATR"            k="breakeven_atr_multiplier"  type="number" />
+            <Field label="Lock buffer × ATR"        k="breakeven_lock_atr"        type="number" />
+          </>
+        ) : (
+          <Field label="Breakeven trigger (points)" k="breakeven_trigger_points"  type="number" />
+        )}
+
         <Toggle label="Trailing stop enabled"  k="trailing_enabled" />
         <Field  label="Trailing start (points)"      k="trailing_start_points"     type="number" />
         <Field  label="Trailing distance (points)"   k="trailing_distance_points"  type="number" />

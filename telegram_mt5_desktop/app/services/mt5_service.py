@@ -152,6 +152,32 @@ class MT5Service:
             return {"retcode": None, "comment": str(mt5.last_error())}
         return result._asdict()
 
+    def atr(self, symbol: str, period: int = 14, timeframe: Any = None) -> float | None:
+        """
+        Average True Range in price units — a measure of current market
+        volatility. Used for adaptive break-even / trailing.
+        """
+        if mt5 is None:
+            return None
+        tf = timeframe if timeframe is not None else mt5.TIMEFRAME_M15
+        mt5.symbol_select(symbol, True)
+        rates = mt5.copy_rates_from_pos(symbol, tf, 0, period + 1)
+        if rates is None or len(rates) < period + 1:
+            return None
+
+        true_ranges: list[float] = []
+        prev_close = float(rates[0]["close"])
+        for bar in rates[1:]:
+            high = float(bar["high"])
+            low = float(bar["low"])
+            tr = max(high - low, abs(high - prev_close), abs(low - prev_close))
+            true_ranges.append(tr)
+            prev_close = float(bar["close"])
+
+        if not true_ranges:
+            return None
+        return sum(true_ranges) / len(true_ranges)
+
     def history_deals(self, days: int = 35) -> list[dict[str, Any]]:
         if mt5 is None:
             return []
