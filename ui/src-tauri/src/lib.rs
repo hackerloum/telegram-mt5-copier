@@ -1,4 +1,4 @@
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use tauri::Manager;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -78,9 +78,7 @@ fn build_server_command() -> Option<Command> {
         "--port", "8765",
         "--host", "127.0.0.1",
     ])
-    .current_dir(&server_dir)
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    .current_dir(&server_dir);
 
     // Hide the console window on Windows
     #[cfg(windows)]
@@ -140,8 +138,8 @@ pub fn run() {
                 }
             }
 
-            // Give the server a moment to bind before the window loads
-            std::thread::sleep(std::time::Duration::from_millis(2000));
+            // Give the server time to fully load all Python imports and bind
+            std::thread::sleep(std::time::Duration::from_millis(4000));
 
             // Start watchdog
             start_watchdog(Arc::clone(&state));
