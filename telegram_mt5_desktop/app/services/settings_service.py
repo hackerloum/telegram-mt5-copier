@@ -56,7 +56,9 @@ DEFAULT_SETTINGS = {
 class SettingsService:
     def __init__(self, database, env_path: Path):
         self.database = database
-        load_dotenv(env_path)
+        # encoding="utf-8-sig" strips a BOM if the .env was saved with one
+        # (e.g. by PowerShell's Set-Content -Encoding UTF8).
+        load_dotenv(env_path, encoding="utf-8-sig")
         self._seed_defaults()
 
     def _seed_defaults(self) -> None:

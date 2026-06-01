@@ -13,11 +13,12 @@ router = APIRouter()
 def _read_env() -> dict:
     env = {}
     if ENV_PATH.exists():
-        for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
+        # utf-8-sig strips a BOM if one was added (e.g. by PowerShell Set-Content)
+        for line in ENV_PATH.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip().lstrip("﻿")
             if line and not line.startswith("#") and "=" in line:
                 k, _, v = line.partition("=")
-                env[k.strip()] = v.strip()
+                env[k.strip().lstrip("﻿")] = v.strip()
     return env
 
 
