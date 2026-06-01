@@ -1,5 +1,23 @@
-PySide6>=6.7.0
-Telethon>=1.35.0
-MetaTrader5>=5.0.45
-python-dotenv>=1.0.1
+# TG → MT5 Copier — backend server dependencies
+# Install on a fresh machine with:  pip install -r requirements.txt
 
+# Web server
+fastapi==0.136.3
+uvicorn==0.48.0
+starlette==1.2.0
+pydantic==2.13.4
+websockets==16.0
+
+# Telegram
+Telethon==1.43.2
+python-socks[asyncio]==2.8.1   # SOCKS5 proxy support
+
+# MetaTrader 5
+MetaTrader5==5.0.5735
+
+# AI signal scoring (optional, needs an Anthropic API key)
+anthropic==0.105.2
+httpx==0.28.1
+
+# Config
+python-dotenv==1.2.2
