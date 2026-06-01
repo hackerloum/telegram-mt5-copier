@@ -47,9 +47,5 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 Write-Host "`n=== Setup complete ===" -ForegroundColor Green
 Write-Host "Next steps:" -ForegroundColor Cyan
 Write-Host "  1. Make sure MetaTrader 5 is installed and logged into your broker."
-Write-Host "  2. Copy your .env and *.session files into:"
-Write-Host "       $env:APPDATA\tg-mt5-copier\   (and \data\ for the database)"
-Write-Host "     -- or into $desktop if you run the server directly."
-Write-Host "  3. Install the app (TG-MT5 Copier setup.exe) and launch it,"
-Write-Host "     OR run the server headless:"
-Write-Host "       cd `"$desktop`"; .venv\Scripts\python.exe -m uvicorn server.main:app --port 8765 --host 127.0.0.1"
+Write-Host "  2. Copy your .env, *.session and copier.sqlite3 into AppData\tg-mt5-copier\"
+Write-Host "  3. Install TG-MT5 Copier setup.exe and launch from Start Menu."
