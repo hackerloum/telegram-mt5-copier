@@ -24,7 +24,7 @@ input double  InpMinMomentumPips    = 8.0;   // Min move (pips) to confirm a rea
 input bool    InpTradeBothWays     = true;   // Allow both BUY and SELL
 
 input group "=== Trade sizing & exits (in pips) ==="
-input double  InpLot               = 0.01;   // Fixed lot size
+input double  InpLot               = 0.1;    // Fixed lot size
 input double  InpStopLossPips      = 12.0;   // Stop loss (pips)
 input double  InpTakeProfitPips    = 18.0;   // Take profit (pips)
 input double  InpTrailStartPips    = 8.0;    // Start trailing after this profit (pips)
