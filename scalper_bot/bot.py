@@ -84,7 +84,8 @@ def main():
     mt5c = MT5Client(config)
 
     if not mt5c.connect():
-        logger.error("Could not connect to MetaTrader 5. Is the terminal running and logged in?")
+        logger.error(f"Could not connect to MetaTrader 5: {mt5c.last_error}")
+        logger.error("Make sure the MT5 terminal is OPEN and logged into your broker, then retry.")
         return
 
     acct = mt5c.account()

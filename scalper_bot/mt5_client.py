@@ -18,12 +18,18 @@ SUCCESS = mt5.TRADE_RETCODE_DONE
 class MT5Client:
     def __init__(self, config):
         self.c = config
+        self.last_error = ""
 
     def connect(self) -> bool:
-        ok = mt5.initialize(path=self.c.mt5_path) if self.c.mt5_path else mt5.initialize()
-        if ok:
-            mt5.symbol_select(self.c.symbol, True)
-        return bool(ok)
+        import time as _t
+        for attempt in range(5):
+            ok = mt5.initialize(path=self.c.mt5_path) if self.c.mt5_path else mt5.initialize()
+            if ok:
+                mt5.symbol_select(self.c.symbol, True)
+                return True
+            self.last_error = str(mt5.last_error())
+            _t.sleep(2)
+        return False
 
     def shutdown(self):
         mt5.shutdown()
