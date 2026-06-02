@@ -1,0 +1,4 @@
+# XAUUSD Scalping Bot — dependencies
+MetaTrader5==5.0.5735
+numpy>=1.26
+python-dotenv==1.2.2
