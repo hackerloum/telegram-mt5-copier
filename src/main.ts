@@ -21,8 +21,8 @@ const mailSubject = "Telegram to MT5 Copier";
 const navItems = [
   ["Platform", "#platform"],
   ["AI Scoring", "#ai"],
+  ["Features", "#capabilities"],
   ["Workflow", "#how-it-works"],
-  ["Security", "#security"],
   ["Pricing", "#pricing"]
 ] as const;
 
@@ -65,12 +65,28 @@ const workflowSteps = [
 ] as const;
 
 const features = [
-  ["AI Signal Scoring", "Claude AI parses messy real-world signals and rates each 1–10 on risk/reward and structure. Set a minimum score and let low-quality signals auto-skip."],
-  ["Instant Execution", "Telegram message to live MT5 market order in under a second, with multi-TP order splitting and entry-range pending orders."],
-  ["Risk Governance", "Default and max lot, open-trade limits, daily loss limit, spread and slippage guards, news pause, demo mode, and a one-click kill switch."],
-  ["Per-Channel Policies", "Override lot size, reverse direction, disable SL or TP, and choose execution mode independently for every channel you copy."],
-  ["Break-even & Trailing", "Automatic break-even moves, trailing stops, and partial closes at each take-profit level — fully hands-free."],
-  ["Resilient by Design", "System-tray operation, a watchdog that auto-restarts the engine, built-in proxy support, and an auto-updater keep it running 24/7."]
+  ["AI Signal Scoring", "Claude AI parses messy real-world signals and rates each 1–10 on risk/reward and structure. Set a minimum score and low-quality signals auto-skip."],
+  ["Instant Execution & Entry Chase", "Telegram message to live MT5 order in under a second. If price slips past the entry on a fast move, it still fills at market within a safe tolerance — so you stop missing signals."],
+  ["Break-even After TP1", "The moment the first take-profit hits, the remaining orders' stops move to entry — so a winner can never turn into a loser when the market reverses."],
+  ["Per-Channel TP Laddering", "Decide exactly how many orders go on each target, e.g. 3 on TP1 and 2 on TP2, independently for every channel you copy."],
+  ["Pro Risk Management", "Daily loss limit, lot caps, spread & slippage guards, news pause, adaptive (ATR) break-even, trailing stops, demo-only mode, and a one-click kill switch."],
+  ["Works With Any Broker, 24/7", "Automatic symbol mapping (handles broker suffixes like XAUUSDm), SOCKS5/MTProto proxy, a self-healing watchdog, and VPS-ready always-on operation."]
+] as const;
+
+// Full capability grid shown in the "Everything included" section
+const capabilities = [
+  ["🤖", "AI parsing & scoring", "Understands any signal format and grades quality"],
+  ["⚡", "Sub-second execution", "Market orders the instant a signal lands"],
+  ["🎯", "Entry chase", "Catches fast moves without chasing doomed trades"],
+  ["🛡️", "Break-even after TP1", "Lock in winners, no give-backs"],
+  ["📊", "TP laddering", "Custom order split across targets per channel"],
+  ["🎛️", "Per-channel rules", "Lot, reverse, disable SL/TP, execution mode"],
+  ["📈", "Adaptive break-even & trailing", "Volatility-aware profit protection"],
+  ["🔌", "Any broker / any pair", "Auto symbol mapping, suffix handling"],
+  ["🌐", "Proxy support", "SOCKS5 / MTProto for restricted networks"],
+  ["🔁", "24/7 watchdog", "Auto-reconnect & self-healing on a VPS"],
+  ["🔔", "Live dashboard & alerts", "Real-time P/L, positions, native notifications"],
+  ["🔒", "100% private & local", "Your keys and trades never leave your machine"]
 ] as const;
 
 const proofMetrics = [
@@ -81,28 +97,50 @@ const proofMetrics = [
 
 const plans = [
   {
-    name: "Starter",
-    price: "$49",
-    note: "For demo testing and a single trading setup.",
-    cta: "Get Starter",
+    name: "Monthly",
+    price: "$20",
+    period: "/month",
+    note: "The full app, billed monthly. Perfect if you'd rather not pay upfront.",
+    cta: "Start Monthly",
     featured: false,
-    items: ["1 MT5 desktop setup", "Up to 3 Telegram channels", "Core risk controls", "Signal and trade logs", "Email support"]
+    items: [
+      "Full copier + AI scoring",
+      "Unlimited Telegram channels",
+      "All risk, TP & break-even features",
+      "Entry chase & symbol auto-mapping",
+      "Free updates while subscribed",
+      "Cancel anytime"
+    ]
   },
   {
-    name: "Professional",
-    price: "$99",
-    note: "For active operators who need channel profiles and priority support.",
-    cta: "Choose Professional",
+    name: "Lifetime",
+    price: "$497",
+    period: "one-time",
+    note: "Pay once, own it forever. No subscription, ever.",
+    cta: "Get Lifetime Access",
     featured: true,
-    items: ["1 MT5 desktop setup", "Up to 10 Telegram channels", "Channel lot and TP policies", "Pending-entry automation", "Trial analytics", "Priority support"]
+    items: [
+      "Everything in Monthly",
+      "One payment — yours for life",
+      "All future updates included free",
+      "Priority support",
+      "Best value — pays for itself in months"
+    ]
   },
   {
-    name: "Business",
-    price: "$249",
-    note: "For teams that want assisted setup, monitoring, and customization.",
-    cta: "Talk to Sales",
+    name: "Lifetime VIP",
+    price: "$997",
+    period: "one-time",
+    note: "Done-for-you. We set it up and dial it in with you.",
+    cta: "Apply for VIP",
     featured: false,
-    items: ["Multiple desktop setups", "Custom symbol mapping", "Windows VPS deployment guidance", "Installation assistance", "Private support channel"]
+    items: [
+      "Everything in Lifetime",
+      "Personal VPS setup & installation",
+      "Strategy & risk configuration with you",
+      "Private 1-on-1 priority support",
+      "Includes the MT5 scalping EA"
+    ]
   }
 ] as const;
 
@@ -113,7 +151,9 @@ const faqs = [
   ["Is the AI scoring required?", "No. It is optional and toggled with one switch. Bring your own Anthropic API key. With it off, the built-in parser is used."],
   ["What if Telegram is blocked on my network?", "The app includes built-in SOCKS5 and MTProto proxy support, so you can stay connected on restricted networks without a full VPN."],
   ["Is my data safe?", "Yes. Everything runs locally. Your Telegram session, MT5 credentials, and API keys are stored on your PC and never sent to a third-party server."],
-  ["Can it run on a VPS?", "Yes. It runs on any Windows machine or VPS with MetaTrader 5 installed and Telegram authenticated."]
+  ["Can it run on a VPS?", "Yes. It runs on any Windows machine or VPS with MetaTrader 5 installed and Telegram authenticated — ideal for always-on 24/7 copying."],
+  ["Should I buy Lifetime or pay monthly?", "Lifetime is one payment and the software is yours forever, including all future updates — it works out cheaper within a few months. The $20/month plan is there if you'd rather start small or test it first; you can upgrade to Lifetime anytime."],
+  ["Does the price include the broker or signals?", "No. You bring your own broker (MetaTrader 5) and your own Telegram signal channels. The software is the automation layer that connects them."]
 ] as const;
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -428,6 +468,27 @@ function renderFeatures(): HTMLElement {
   );
 }
 
+function renderCapabilities(): HTMLElement {
+  return el(
+    "section",
+    { className: "section", id: "capabilities" },
+    sectionHeading("Everything included", "One app. Every tool a copy-trader needs.", "No add-ons, no upsells — every feature below is in the box."),
+    el(
+      "div",
+      { className: "cap-grid" },
+      ...capabilities.map(([icon, title, body]) =>
+        el(
+          "article",
+          { className: "cap-card" },
+          el("span", { className: "cap-ico", text: icon }),
+          el("h3", { text: title }),
+          el("p", { text: body })
+        )
+      )
+    )
+  );
+}
+
 function renderProof(): HTMLElement {
   return el(
     "section",
@@ -447,7 +508,7 @@ function renderPricing(): HTMLElement {
   return el(
     "section",
     { className: "section", id: "pricing" },
-    sectionHeading("Pricing", "Plans for pilots, operators, and managed rollouts.", "Choose the package that matches the number of channels, support expectations, and deployment discipline you need."),
+    sectionHeading("Pricing", "Own it for life, or start for $20 a month.", "Buy once and the software is yours forever — or pay monthly if you'd rather not pay upfront. Same full app either way."),
     el(
       "div",
       { className: "pricing-grid" },
@@ -455,9 +516,9 @@ function renderPricing(): HTMLElement {
         el(
           "article",
           { className: `price-card${plan.featured ? " featured" : ""}` },
-          plan.featured ? el("p", { className: "plan-badge", text: "Most popular" }) : null,
+          plan.featured ? el("p", { className: "plan-badge", text: "Best value" }) : null,
           el("h3", { text: plan.name }),
-          el("p", { className: "price" }, plan.price, el("span", { text: "/month" })),
+          el("p", { className: "price" }, plan.price, el("span", { text: " " + plan.period })),
           el("p", { className: "price-note", text: plan.note }),
           el("ul", {}, ...plan.items.map((item) => el("li", { text: item }))),
           el("a", { className: `button ${plan.featured ? "button-primary" : "button-secondary"}`, href: mailto(plan.name), text: plan.cta })
@@ -526,7 +587,7 @@ function renderApp(): void {
 
   app.append(
     renderHeader(),
-    el("main", { id: "top" }, renderHero(), renderTrustStrip(), renderOperations(), renderWorkflow(), renderAi(), renderFeatures(), renderProof(), renderPricing(), renderFaq(), renderCta()),
+    el("main", { id: "top" }, renderHero(), renderTrustStrip(), renderOperations(), renderWorkflow(), renderAi(), renderFeatures(), renderCapabilities(), renderProof(), renderPricing(), renderFaq(), renderCta()),
     renderFooter()
   );
 
