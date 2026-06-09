@@ -45,6 +45,42 @@ def _cached_atr(symbol: str, period: int) -> float | None:
     return cached[0] if cached else None
 
 
+def _protect_after_first_tp(open_positions: list) -> None:
+    """
+    For each multi-order signal: if at least one order has already closed
+    (TP1 hit) while others remain open, move the remaining orders' stop loss
+    to their entry price (break-even). Only acts when price is on the
+    favourable side of entry, so it never locks a loss or sets an invalid SL.
+    """
+    from collections import defaultdict
+
+    open_by_ticket = {int(p.get("ticket", 0)): p for p in open_positions}
+    groups: dict = defaultdict(list)
+    for row in database.recent_trades(200):
+        if row["status"] == "success" and row["signal_id"] is not None and row["order_ticket"]:
+            groups[row["signal_id"]].append(int(row["order_ticket"]))
+
+    for _signal_id, tickets in groups.items():
+        if len(tickets) < 2:
+            continue  # single-order signal — nothing to protect
+        open_in_group = [open_by_ticket[t] for t in tickets if t in open_by_ticket]
+        # trigger only when SOME closed and SOME remain (a TP was hit)
+        if not (0 < len(open_in_group) < len(tickets)):
+            continue
+        for p in open_in_group:
+            ticket = int(p.get("ticket", 0))
+            entry = float(p.get("price_open", 0.0))
+            current = float(p.get("price_current", 0.0))
+            sl = float(p.get("sl", 0.0))
+            tp = float(p.get("tp", 0.0))
+            is_buy = int(p.get("type", 0)) == 0
+            # Only move to break-even if price is in profit and SL isn't there yet
+            if is_buy and current > entry and sl < entry:
+                mt5.modify_position_sltp(ticket, entry, tp)
+            elif (not is_buy) and current < entry and (sl == 0 or sl > entry):
+                mt5.modify_position_sltp(ticket, entry, tp)
+
+
 async def _automation_loop():
     """Apply breakeven, trailing stop, and partial closes every 5 s."""
     while True:
@@ -116,6 +152,14 @@ async def _automation_loop():
                             None,
                             lambda t=ticket, ns=new_sl, tp_=tp: mt5.modify_position_sltp(t, ns, tp_),
                         )
+
+            # Break-even after first TP: once one order of a multi-TP signal
+            # closes in profit, move the remaining orders' SL to entry so they
+            # can no longer turn into losses.
+            if risk.get("breakeven_after_tp1", True):
+                await loop.run_in_executor(
+                    None, lambda: _protect_after_first_tp(mt5.open_positions())
+                )
         except Exception as exc:
             database.log_error("automation_loop", str(exc))
 
