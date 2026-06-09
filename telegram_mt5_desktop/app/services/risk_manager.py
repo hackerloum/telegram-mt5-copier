@@ -82,14 +82,27 @@ class RiskManager:
             )
         if signal.sl <= 0 or any(tp <= 0 for tp in tp_levels):
             return ValidationResult(False, "SL and TP must be positive numbers", lot)
+        chased = False
         if signal.entry_low is not None and signal.entry_high is not None:
             if not signal.entry_low <= live_price <= signal.entry_high:
-                return ValidationResult(
-                    False,
-                    f"Live price {live_price:g} is outside message entry range {signal.entry_low:g}-{signal.entry_high:g}",
-                    lot,
-                    "entry_range",
-                )
+                # How far past the entry zone has price moved?
+                if live_price < signal.entry_low:
+                    outside = signal.entry_low - live_price
+                else:
+                    outside = live_price - signal.entry_high
+                chase = risk.get("entry_chase_max", 0.0)
+                if chase <= 0 or outside > chase:
+                    # Too far (or chasing disabled) — wait for price to return.
+                    return ValidationResult(
+                        False,
+                        f"Live price {live_price:g} is outside message entry range {signal.entry_low:g}-{signal.entry_high:g}",
+                        lot,
+                        "entry_range",
+                    )
+                # Within chase tolerance — take a market entry now. The SL/TP
+                # checks below are the safety net: if price has already passed
+                # the SL or a TP, the trade is rejected (never chase a doomed entry).
+                chased = True
 
         if signal.direction == "BUY":
             if signal.sl >= live_price:
@@ -127,6 +140,13 @@ class RiskManager:
             return ValidationResult(False, "Direction must be BUY or SELL", lot)
 
         if signal.entry_low is not None and signal.entry_high is not None:
+            if chased:
+                return ValidationResult(
+                    True,
+                    f"Validation passed; chased market entry at {live_price:g} "
+                    f"(outside range {signal.entry_low:g}-{signal.entry_high:g}, within tolerance)",
+                    lot,
+                )
             return ValidationResult(
                 True,
                 f"Validation passed; live price is inside entry range {signal.entry_low:g}-{signal.entry_high:g}",
