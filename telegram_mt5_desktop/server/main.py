@@ -145,17 +145,21 @@ async def _watchdog_loop():
                 )
                 await ws_manager.broadcast({"type": "signal", "text": f"Watchdog: {message}"})
 
-            # Sync MT5 history into DB
+            # Sync MT5 history into DB.
+            # Realised P/L lands on the CLOSING deal, which has a different
+            # order id than the opening order we stored — so we aggregate by
+            # position_id (which equals the stored order_ticket for market
+            # entries) and sum open+close deals. Skip position 0 (balance ops).
             if mt5.connected:
                 profits: dict[int, float] = {}
                 for deal in mt5.history_deals(days=35):
-                    order = deal.get("order")
-                    if order is None:
+                    pos = deal.get("position_id")
+                    if not pos:
                         continue
                     profit = float(deal.get("profit", 0.0) or 0.0)
                     profit += float(deal.get("swap", 0.0) or 0.0)
                     profit += float(deal.get("commission", 0.0) or 0.0)
-                    profits[int(order)] = profits.get(int(order), 0.0) + profit
+                    profits[int(pos)] = profits.get(int(pos), 0.0) + profit
                 for ticket, profit in profits.items():
                     database.update_trade_profit(ticket, profit)
         except Exception as exc:

@@ -13,7 +13,12 @@ class SignalParser:
     )
     AT_RANGE_RE = re.compile(r"@\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)")
     SL_RE = re.compile(r"\bSL\b\s*[:=@-]?\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
-    TP_RE = re.compile(r"\bTP\d*\b\s*[:=@-]?\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+    # Handles "TP1 4514", "TP1: 4514", "TP 4514", and the tricky "TP 1 : 4514"
+    # (a detached index followed by a separator must NOT be read as the price).
+    TP_RE = re.compile(
+        r"\bTP\d*\b\s*(?:\d{1,2}\s*[:=@\-]\s*)?[:=@\-]?\s*(\d+(?:\.\d+)?)",
+        re.IGNORECASE,
+    )
 
     def parse(
         self,
@@ -34,7 +39,18 @@ class SignalParser:
             raise ValueError("Signal rejected: TP is required")
 
         direction, symbol = order_match
+        sl_value = float(sl_match.group(1))
         tp_levels = [float(value) for value in tp_matches]
+
+        # Safety guard: drop implausible TP values that come from mis-parsed
+        # labels (e.g. "TP 1 : 4456" yielding 1). A real TP sits within a wide
+        # band around the stop loss; anything outside is almost certainly noise.
+        low, high = sl_value * 0.5, sl_value * 2.0
+        plausible = [tp for tp in tp_levels if low <= tp <= high]
+        if not plausible:
+            raise ValueError("Signal rejected: implausible TP levels")
+        tp_levels = plausible
+
         entry_range = self._find_entry_range(text)
 
         return Signal(
