@@ -505,14 +505,42 @@ class TradeExecutor:
 
     def _tp_levels_for_signal(self, signal, profile) -> list[float]:
         levels = list(signal.tp_levels or [signal.tp])
+
+        # Per-channel TP distribution, e.g. "3,2" = 3 orders on TP1, 2 on TP2.
+        # When set, it takes precedence over tp_mode / max_trades_per_signal.
+        distribution = self._parse_tp_distribution(profile)
+        if distribution:
+            expanded: list[float] = []
+            for index, count in enumerate(distribution):
+                if index < len(levels):
+                    expanded.extend([levels[index]] * count)
+            if expanded:
+                return expanded
+
         tp_mode = profile["tp_mode"] if profile else "all"
         max_trades = int(profile["max_trades_per_signal"] or 0) if profile else 0
-
         if tp_mode == "tp1":
             levels = levels[:1]
         if max_trades > 0:
             levels = levels[:max_trades]
         return levels or [signal.tp]
+
+    def _parse_tp_distribution(self, profile) -> list[int] | None:
+        """Parse a channel's tp_distribution string like '3,2' into [3, 2]."""
+        if not profile:
+            return None
+        try:
+            raw = profile["tp_distribution"]
+        except (KeyError, IndexError):
+            return None
+        raw = str(raw or "").replace(" ", "")
+        if not raw:
+            return None
+        try:
+            counts = [max(0, int(part)) for part in raw.split(",") if part]
+        except ValueError:
+            return None
+        return counts if any(counts) else None
 
     def _lot_plan(self, profile, order_count: int) -> list[float]:
         risk = self.risk.settings.all_risk_settings()

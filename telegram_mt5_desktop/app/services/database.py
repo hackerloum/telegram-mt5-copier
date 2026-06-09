@@ -127,6 +127,7 @@ class Database:
         self._add_column(cur, "channels", "reverse_signal", "INTEGER NOT NULL DEFAULT 0")
         self._add_column(cur, "channels", "disable_sl", "INTEGER NOT NULL DEFAULT 0")
         self._add_column(cur, "channels", "disable_tp", "INTEGER NOT NULL DEFAULT 0")
+        self._add_column(cur, "channels", "tp_distribution", "TEXT NOT NULL DEFAULT ''")
         self._add_column(cur, "signals", "ai_score", "INTEGER")
         self._add_column(cur, "signals", "ai_reason", "TEXT")
 
@@ -192,17 +193,19 @@ class Database:
         reverse_signal: bool = False,
         disable_sl: bool = False,
         disable_tp: bool = False,
+        tp_distribution: str = "",
     ) -> None:
         with self._lock:
             self._conn.execute(
                 """UPDATE channels SET
                      lot_override=?, max_trades_per_signal=?, pending_expiry_minutes=?,
                      tp_mode=?, lot_mode=?, execution_mode=?,
-                     reverse_signal=?, disable_sl=?, disable_tp=?
+                     reverse_signal=?, disable_sl=?, disable_tp=?, tp_distribution=?
                    WHERE id=?""",
                 (lot_override, max_trades_per_signal, pending_expiry_minutes,
                  tp_mode, lot_mode, execution_mode,
                  int(reverse_signal), int(disable_sl), int(disable_tp),
+                 str(tp_distribution or ""),
                  channel_id),
             )
             self._conn.commit()
@@ -211,7 +214,7 @@ class Database:
         sql = """
             SELECT id, identifier, enabled, lot_override, max_trades_per_signal,
                    pending_expiry_minutes, tp_mode, lot_mode, execution_mode,
-                   reverse_signal, disable_sl, disable_tp
+                   reverse_signal, disable_sl, disable_tp, tp_distribution
             FROM channels
         """
         params: Iterable = ()
@@ -232,7 +235,7 @@ class Database:
                 f"""
                 SELECT id, identifier, enabled, lot_override, max_trades_per_signal,
                        pending_expiry_minutes, tp_mode, lot_mode, execution_mode,
-                       reverse_signal, disable_sl, disable_tp
+                       reverse_signal, disable_sl, disable_tp, tp_distribution
                 FROM channels
                 WHERE identifier IN ({placeholders})
                 LIMIT 1
