@@ -234,7 +234,11 @@ class TelegramService:
                 entity = await self.client.get_entity(identifier)
                 peer_id = telethon_utils.get_peer_id(entity)
                 raw_id = getattr(entity, "id", None)
-                label = self._entity_label(entity, identifier)
+                # Use the STORED identifier as the dispatch label so per-channel
+                # settings (lot, TP split, break-even, etc.) always match. The
+                # entity title is kept only for a friendly log line.
+                label = identifier
+                display = self._entity_label(entity, identifier)
                 monitored[peer_id] = label
                 if raw_id is not None:
                     monitored[int(raw_id)] = label
@@ -242,7 +246,7 @@ class TelegramService:
                 self.database.log_signal(
                     label,
                     None,
-                    f"Telegram listener watching {label}",
+                    f"Telegram listener watching {display} ({label})",
                     None,
                     None,
                     "Telegram channel resolved",
