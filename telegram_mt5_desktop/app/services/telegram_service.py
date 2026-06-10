@@ -134,7 +134,9 @@ class TelegramService:
 
     def start(self, message_callback: Callable[[str, str | None, int | None], None]) -> tuple[bool, str]:
         if self.running:
-            return True, "Telegram listener already running"
+            if self.ready:
+                return True, self.startup_message or "Telegram listener is running"
+            return True, "Telegram is still connecting — give it a few seconds."
         if not self.has_credentials():
             return False, "Telegram API ID and API hash are required in .env"
 
@@ -157,7 +159,7 @@ class TelegramService:
         )
         self.thread.start()
 
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             if self.ready:
                 return True, self.startup_message or "Telegram listener started"
@@ -165,7 +167,11 @@ class TelegramService:
                 return False, self.last_error or "Telegram listener stopped during startup"
             time.sleep(0.1)
 
-        return False, "Telegram listener did not finish startup within 15 seconds"
+        # Still connecting (thread alive) — this is NOT a failure. The listener
+        # keeps resolving in the background and goes live shortly.
+        if self.running:
+            return True, "Telegram is connecting (resolving channels) — it will be live shortly."
+        return False, self.last_error or "Telegram listener failed to start"
 
     def stop(self) -> None:
         self.running = False
@@ -228,49 +234,45 @@ class TelegramService:
             self.running = False
 
     async def _resolve_channels(self, channels: list[str]) -> dict[int, str]:
+        # Resolve all channels CONCURRENTLY — serial resolution of many channels
+        # over a proxy can take longer than the startup window and cause a false
+        # "timeout". gather() resolves them in parallel (~time of the slowest).
+        results = await asyncio.gather(
+            *(self._resolve_one(identifier) for identifier in channels),
+            return_exceptions=True,
+        )
         monitored: dict[int, str] = {}
-        for identifier in channels:
-            try:
-                entity = await self.client.get_entity(identifier)
-                peer_id = telethon_utils.get_peer_id(entity)
-                raw_id = getattr(entity, "id", None)
-                # Use the STORED identifier as the dispatch label so per-channel
-                # settings (lot, TP split, break-even, etc.) always match. The
-                # entity title is kept only for a friendly log line.
-                label = identifier
-                display = self._entity_label(entity, identifier)
-                monitored[peer_id] = label
-                if raw_id is not None:
-                    monitored[int(raw_id)] = label
-                    monitored[int(f"-100{raw_id}")] = label
-                self.database.log_signal(
-                    label,
-                    None,
-                    f"Telegram listener watching {display} ({label})",
-                    None,
-                    None,
-                    "Telegram channel resolved",
-                    None,
-                    None,
-                    None,
-                    "info",
-                )
-            except Exception as exc:
-                message = f"Could not resolve Telegram channel '{identifier}': {exc}"
-                self.database.log_error("telegram_channel", message)
-                self.database.log_signal(
-                    identifier,
-                    None,
-                    message,
-                    None,
-                    None,
-                    "Telegram channel setup failed",
-                    None,
-                    None,
-                    message,
-                    "failed",
-                )
+        for result in results:
+            if isinstance(result, dict):
+                monitored.update(result)
         return monitored
+
+    async def _resolve_one(self, identifier: str) -> dict[int, str]:
+        try:
+            entity = await self.client.get_entity(identifier)
+            peer_id = telethon_utils.get_peer_id(entity)
+            raw_id = getattr(entity, "id", None)
+            # Use the STORED identifier as the dispatch label so per-channel
+            # settings (lot, TP split, break-even, etc.) always match.
+            label = identifier
+            display = self._entity_label(entity, identifier)
+            mapping: dict[int, str] = {peer_id: label}
+            if raw_id is not None:
+                mapping[int(raw_id)] = label
+                mapping[int(f"-100{raw_id}")] = label
+            self.database.log_signal(
+                label, None, f"Telegram listener watching {display} ({label})",
+                None, None, "Telegram channel resolved", None, None, None, "info",
+            )
+            return mapping
+        except Exception as exc:
+            message = f"Could not resolve Telegram channel '{identifier}': {exc}"
+            self.database.log_error("telegram_channel", message)
+            self.database.log_signal(
+                identifier, None, message, None, None,
+                "Telegram channel setup failed", None, None, message, "failed",
+            )
+            return {}
 
     async def _poll_recent_messages(self, monitored: dict[int, str], since: datetime, message_callback):
         unique_channels = {}

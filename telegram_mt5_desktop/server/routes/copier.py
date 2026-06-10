@@ -32,6 +32,7 @@ def get_status():
         "mt5_connected": mt5.connected,
         "mt5_error": mt5.last_error,
         "telegram_running": telegram.running,
+        "telegram_listening": telegram.ready,
         "telegram_error": telegram.last_error,
         "copier_running": _copier_should_run,
         "account": account,
