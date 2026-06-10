@@ -23,6 +23,20 @@ class TradeExecutor:
         "hit tp",
         "take profit hit",
     )
+    # Phrases that mean "cancel the pending order". Only acted on when the
+    # channel actually has a pending (unfilled) entry — so brags/chatter that
+    # happen to contain these words don't drop anything.
+    CANCEL_MARKERS = (
+        "cancel",
+        "void",
+        "no trade",
+        "no setup",
+        "delete the",
+        "scrap",
+        "ignore the trade",
+        "trade is off",
+        "trade off",
+    )
 
     def __init__(self, parser, risk_manager, mt5_service, database):
         self.parser = parser
@@ -34,6 +48,23 @@ class TradeExecutor:
         self._lock = threading.Lock()
 
     def handle_message(self, raw_text: str, channel: str | None, message_id: int | None):
+        # Cancel instruction: if this channel has a pending (unfilled) entry and
+        # the message looks like a cancel, drop it. Only acts when something is
+        # actually pending, so chatter containing "cancel" never affects trades.
+        if self._is_cancel_message(raw_text):
+            cancelled = self._cancel_pending_for_channel(channel)
+            if cancelled > 0:
+                self.database.log_signal(
+                    channel, message_id, raw_text, None, None,
+                    "Cancel instruction", None, None,
+                    f"Cancelled {cancelled} pending order(s) on channel instruction",
+                    "cancelled",
+                )
+                return TradeResult(
+                    False, f"Cancelled {cancelled} pending order(s) for {channel}"
+                )
+            # Nothing pending — fall through to normal handling (likely chatter)
+
         ai_enabled = self.risk.settings.get_bool("ai_enabled", False)
         # When AI is enabled, let the AI judge validity instead of the dumb
         # BUY/SELL keyword pre-filter (so messy signals like "Gold long 2340"
@@ -486,6 +517,32 @@ class TradeExecutor:
         mapped = self.database.mapped_symbol(signal.symbol)
         if mapped:
             signal.symbol = mapped
+
+    def _is_cancel_message(self, raw_text: str) -> bool:
+        text = raw_text.lower()
+        return any(marker in text for marker in self.CANCEL_MARKERS)
+
+    def _cancel_pending_for_channel(self, channel: str | None) -> int:
+        """Cancel all PENDING (unfilled) entries for this channel. Returns count."""
+        signal_ids: set[int] = set()
+
+        # In-memory pending waiting for the entry zone
+        with self._lock:
+            keys = [key for key in self._pending_entry_signals if key[0] == channel]
+            for key in keys:
+                pending = self._pending_entry_signals.pop(key)
+                signal_ids.add(int(pending.signal_id))
+
+        # Plus any pending rows in the DB for this channel (e.g. after a restart)
+        for row in self.database.pending_signals():
+            if row["telegram_channel"] == channel and row["status"] == "pending_entry":
+                signal_ids.add(int(row["id"]))
+
+        for signal_id in signal_ids:
+            self.database.cancel_pending_signal(
+                signal_id, "Cancelled by channel instruction"
+            )
+        return len(signal_ids)
 
     def _confidence_reject_reason(self, raw_text: str, ai_enabled: bool = False) -> str | None:
         text = raw_text.lower().strip()
