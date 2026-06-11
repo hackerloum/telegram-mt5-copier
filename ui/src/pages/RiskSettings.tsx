@@ -98,6 +98,7 @@ export default function RiskSettings() {
         <Field label="Min TP distance"  k="min_tp_distance"  type="number" />
         <Field label="Slippage guard"   k="slippage_guard"   type="number" />
         <Field label="Max entry chase (0 = strict)"  k="entry_chase_max"  type="number" />
+        <Field label="TP buffer (fill early)"        k="tp_buffer"        type="number" />
       </Section>
 
       <Section title="Breakeven & Trailing Stop">

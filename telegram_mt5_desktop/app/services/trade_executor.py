@@ -372,6 +372,24 @@ class TradeExecutor:
                 return TradeResult(False, reason, price=guard_price)
             live_price = guard_price
 
+        # TP buffer: place each TP slightly BEFORE the signal's level so the
+        # order fills even when price approaches but doesn't print the exact
+        # level (broker feeds differ; round levels often miss by an inch).
+        # BUY fills below the level, SELL fills above it. Guarded so a buffered
+        # TP can never cross the live price.
+        tp_buffer = float(risk_settings.get("tp_buffer", 0.0) or 0.0)
+        if tp_buffer > 0:
+            if signal.direction == "BUY":
+                tp_levels = [
+                    (tp - tp_buffer) if (tp - tp_buffer) > live_price else tp
+                    for tp in tp_levels
+                ]
+            else:
+                tp_levels = [
+                    (tp + tp_buffer) if (tp + tp_buffer) < live_price else tp
+                    for tp in tp_levels
+                ]
+
         original_tp_levels = list(tp_levels)
         execution_mode = profile["execution_mode"] if profile else "multi_order"
         if risk_settings["partial_close_enabled"]:
