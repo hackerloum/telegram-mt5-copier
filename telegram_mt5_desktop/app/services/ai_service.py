@@ -68,7 +68,11 @@ class AIService:
                     "1-2: Invalid — not a real trading signal\n"
                     "Only mark is_valid=false when it is clearly NOT a trade instruction "
                     "(chatter, marketing, results recap) or essential fields are missing. "
-                    "Poor risk/reward alone means a LOW SCORE, not is_valid=false.\n\n"
+                    "Poor risk/reward alone means a LOW SCORE, not is_valid=false.\n"
+                    "If the SL looks like a TYPO (it sits on the wrong side for the "
+                    "direction but everything else is a clear trade instruction), keep "
+                    "is_valid=true, return the SL exactly as written, and note the "
+                    "suspected typo in score_reason — the system repairs obvious typos.\n\n"
                     "Return ONLY the JSON object, no markdown, no explanation."
                 ),
             }],

@@ -164,6 +164,32 @@ async def _automation_loop():
             database.log_error("automation_loop", str(exc))
 
 
+_withdrawal_alerted = False
+
+
+def _check_withdrawal_target(risk: dict) -> str | None:
+    """When equity reaches the user's withdrawal target, alert once.
+    Re-arms after equity falls 10% below the target (e.g. after withdrawing)."""
+    global _withdrawal_alerted
+    target = float(risk.get("withdrawal_alert_amount", 0.0) or 0.0)
+    if target <= 0:
+        _withdrawal_alerted = False
+        return None
+    info = mt5.account_info()
+    if not info:
+        return None
+    equity = float(info.get("equity", 0.0) or 0.0)
+    if equity >= target and not _withdrawal_alerted:
+        _withdrawal_alerted = True
+        return (
+            f"WITHDRAWAL TARGET REACHED: equity {equity:.2f} >= {target:.2f}. "
+            f"Consider withdrawing profit — protect what you made."
+        )
+    if equity < target * 0.9:
+        _withdrawal_alerted = False
+    return None
+
+
 async def _watchdog_loop():
     """Reconnect MT5/Telegram if they drop; sync MT5 history every 30 s."""
     while True:
@@ -174,6 +200,15 @@ async def _watchdog_loop():
                 continue
 
             loop = asyncio.get_event_loop()
+
+            # Withdrawal target alert (protect profits)
+            alert = await loop.run_in_executor(None, lambda: _check_withdrawal_target(risk))
+            if alert:
+                await ws_manager.broadcast({"type": "signal", "text": alert})
+                database.log_signal(
+                    None, None, alert, None, None,
+                    "Withdrawal alert", None, None, None, "info",
+                )
 
             # Reconnect MT5 if account_info returns None (connection dropped)
             if mt5.connected and mt5.account_info() is None:

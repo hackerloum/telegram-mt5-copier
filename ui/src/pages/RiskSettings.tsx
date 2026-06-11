@@ -79,6 +79,7 @@ export default function RiskSettings() {
         <Field label="Max lot" k="max_lot" type="number" />
         <Field label="Max open trades" k="max_open_trades" type="number" />
         <Field label="Daily loss limit" k="daily_loss_limit" type="number" />
+        <Field label="Withdrawal alert at ($)" k="withdrawal_alert_amount" type="number" />
         <Field label="Pending expiry (min)" k="pending_expiry_minutes" type="number" />
         <Field label="Max spread" k="max_spread" type="number" />
       </Section>

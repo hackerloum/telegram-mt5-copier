@@ -168,14 +168,15 @@ class TradeExecutor:
             return TradeResult(False, str(exc), raw_result=f"signal_id={signal_id}")
 
         self._apply_symbol_mapping(signal)
+        repair_note = self._repair_sl_typo(signal)
 
         signal_id = self.database.log_signal(
             channel,
             message_id,
             raw_text,
-            signal.summary(),
+            signal.summary() + (f" [{repair_note}]" if repair_note else ""),
             None,
-            "Pending validation",
+            repair_note or "Pending validation",
             None,
             None,
             None,
@@ -517,6 +518,57 @@ class TradeExecutor:
         mapped = self.database.mapped_symbol(signal.symbol)
         if mapped:
             signal.symbol = mapped
+
+    def _repair_sl_typo(self, signal) -> str | None:
+        """
+        Channels sometimes typo the SL (e.g. BUY entry 4083, SL '4166' meaning
+        4066). If the SL is on the WRONG side for the direction (impossible as
+        written), try single-digit corrections. Apply only when exactly ONE
+        candidate lands on the valid side at a plausible distance — ambiguity
+        means we leave it alone (validation will reject it).
+        Returns a log note when repaired, else None.
+        """
+        if signal.entry_low is None or signal.entry_high is None or not signal.sl:
+            return None
+
+        is_buy = signal.direction == "BUY"
+        wrong_side = (is_buy and signal.sl >= signal.entry_low) or (
+            (not is_buy) and signal.sl <= signal.entry_high
+        )
+        if not wrong_side:
+            return None
+
+        entry_mid = (signal.entry_low + signal.entry_high) / 2.0
+        # Plausible SL distance: up to 2% of price, or 2x the furthest TP
+        # distance when TPs exist — generous but excludes absurd corrections.
+        tp_dists = [abs(tp - entry_mid) for tp in (signal.tp_levels or []) if tp]
+        max_dist = max(entry_mid * 0.02, (2 * max(tp_dists)) if tp_dists else 0)
+
+        text = f"{signal.sl:g}"
+        candidates: set[float] = set()
+        for i, ch in enumerate(text):
+            if not ch.isdigit():
+                continue
+            for digit in "0123456789":
+                if digit == ch:
+                    continue
+                try:
+                    value = float(text[:i] + digit + text[i + 1:])
+                except ValueError:
+                    continue
+                if value <= 0:
+                    continue
+                valid_side = value < signal.entry_low if is_buy else value > signal.entry_high
+                dist = (signal.entry_low - value) if is_buy else (value - signal.entry_high)
+                if valid_side and 0 < dist <= max_dist:
+                    candidates.add(value)
+
+        if len(candidates) != 1:
+            return None
+        fixed = candidates.pop()
+        original = signal.sl
+        signal.sl = fixed
+        return f"SL auto-corrected from {original:g} to {fixed:g} (typo repair)"
 
     def _is_cancel_message(self, raw_text: str) -> bool:
         text = raw_text.lower()
