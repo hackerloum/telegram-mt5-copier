@@ -11,7 +11,10 @@ logger = logging.getLogger(__name__)
 class AIService:
     """Wraps Claude API for signal parsing and quality scoring."""
 
-    MODEL = "claude-haiku-4-5"  # Fast and cheap for signal parsing
+    # Sonnet over Haiku: signal validity judgment (e.g. SELL SL belongs ABOVE
+    # entry) needs reliable reasoning — Haiku got direction rules backwards
+    # and rejected valid signals. Cost at typical volume is still pennies.
+    MODEL = "claude-sonnet-4-6"
 
     def __init__(self, api_key: str):
         import anthropic
@@ -50,12 +53,22 @@ class AIService:
                     '  "score_reason": "brief reason",\n'
                     '  "is_valid": true_if_real_trading_signal\n'
                     "}\n\n"
+                    "CRITICAL direction rules (do not get these backwards):\n"
+                    "- BUY  (long):  SL must be BELOW entry; TPs must be ABOVE entry.\n"
+                    "- SELL (short): SL must be ABOVE entry; TPs must be BELOW entry.\n"
+                    "An SL above entry on a SELL is CORRECT and NORMAL — never call it invalid.\n"
+                    "An SL below entry on a BUY is CORRECT and NORMAL — never call it invalid.\n"
+                    "Also: entry ranges like '4083-81' are shorthand for 4083-4081 "
+                    "(the second number reuses the leading digits of the first).\n\n"
                     "Scoring criteria:\n"
                     "9-10: Perfect — clear direction, realistic SL, 2+ TPs, R:R > 2:1\n"
                     "7-8: Good — all fields present, acceptable R:R\n"
                     "5-6: Mediocre — missing some info or poor R:R\n"
                     "3-4: Poor — missing SL or TP, very poor R:R\n"
-                    "1-2: Invalid — not a real trading signal\n\n"
+                    "1-2: Invalid — not a real trading signal\n"
+                    "Only mark is_valid=false when it is clearly NOT a trade instruction "
+                    "(chatter, marketing, results recap) or essential fields are missing. "
+                    "Poor risk/reward alone means a LOW SCORE, not is_valid=false.\n\n"
                     "Return ONLY the JSON object, no markdown, no explanation."
                 ),
             }],
