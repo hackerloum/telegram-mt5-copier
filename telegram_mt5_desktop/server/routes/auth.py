@@ -47,7 +47,18 @@ def _load_proxy_into_service() -> None:
 
 async def _ensure_client():
     """Ensure a Telethon client exists and is connected (proxy-aware, timed out).
-    Rebuilds the client when disconnected so freshly-saved proxy settings apply."""
+    Rebuilds the client when disconnected so freshly-saved proxy settings apply.
+
+    CRITICAL: never touch the client while the listener is running. The
+    listener owns it on its own thread/event loop; using or rebuilding it
+    from FastAPI's loop breaks Telethon ('event loop must not change after
+    connection') and silently deafens the listener — missed signals."""
+    from fastapi import HTTPException as _HTTPException
+    if telegram.running:
+        raise _HTTPException(
+            status_code=409,
+            detail="Copier is running — stop the copier before changing Telegram login.",
+        )
     _load_proxy_into_service()
     # If there's a stale, disconnected client, drop it so we rebuild with
     # the latest proxy settings.
@@ -65,6 +76,10 @@ async def _ensure_client():
 
 @router.get("/auth/status")
 async def auth_status():
+    # While the listener runs it OWNS the Telegram client on its own event
+    # loop — we must not touch it from here. Report from listener state.
+    if telegram.running:
+        return {"authorized": True, "reachable": True, "listening": telegram.ready}
     try:
         await _ensure_client()
         connected = await asyncio.wait_for(
@@ -134,6 +149,11 @@ async def sign_in_2fa(body: PasswordRequest):
 
 @router.post("/auth/sign_out")
 async def sign_out():
+    if telegram.running:
+        raise HTTPException(
+            status_code=409,
+            detail="Copier is running — stop the copier before signing out of Telegram.",
+        )
     try:
         if telegram.client is not None:
             await asyncio.wait_for(telegram.client.log_out(), timeout=CONNECT_TIMEOUT)
