@@ -317,6 +317,29 @@ class TradeExecutor:
             return TradeResult(False, reason)
 
         live_price = float(tick["ask"] if signal.direction == "BUY" else tick["bid"])
+
+        # Late-signal handling: if the market has already passed SOME of the
+        # TPs (fast move before we could execute), drop those and trade the
+        # remaining valid targets instead of rejecting the whole signal.
+        # Only the still-reachable TPs are kept; if none remain, validation
+        # below rejects as before (never enter a fully doomed signal).
+        prune_note = None
+        if tp_levels:
+            if signal.direction == "BUY":
+                reachable = [tp for tp in tp_levels if tp > live_price]
+            else:
+                reachable = [tp for tp in tp_levels if tp < live_price]
+            if reachable and len(reachable) < len(tp_levels):
+                dropped = sorted(set(tp_levels) - set(reachable))
+                prune_note = (
+                    f"Skipped TP(s) already passed by price {live_price:g}: "
+                    f"{', '.join(f'{tp:g}' for tp in dropped)}"
+                )
+                tp_levels = reachable
+                lot_plan = self._lot_plan(profile, len(tp_levels))
+                signal.tp_levels = sorted(set(reachable)) if signal.direction == "BUY" else sorted(set(reachable), reverse=True)
+                signal.tp = signal.tp_levels[0]
+
         validation = self.risk.validate(
             signal,
             live_price,
@@ -324,6 +347,8 @@ class TradeExecutor:
             lot=max(lot_plan) if lot_plan else None,
             tick=tick,
         )
+        if validation.ok and prune_note:
+            validation.reason = f"{validation.reason}; {prune_note}"
         if not validation.ok:
             if validation.code == "entry_range":
                 self.database.update_signal_result(
