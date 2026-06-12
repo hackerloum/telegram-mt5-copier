@@ -220,8 +220,31 @@ class TelegramService:
 
             catchup_since = datetime.now(timezone.utc) - timedelta(minutes=15)
             next_poll = 0.0
+            reconnect_fails = 0
             while self.running:
                 if time.monotonic() >= next_poll:
+                    # Self-heal: the connection can drop silently overnight while
+                    # the thread stays alive (idle disconnect over a VPS/proxy).
+                    # Detect it here (same event loop = safe) and reconnect. If
+                    # we can't recover, exit so the watchdog restarts the whole
+                    # listener (it checks `running`).
+                    try:
+                        if not self.client.is_connected():
+                            self.database.log_error(
+                                "telegram_reconnect",
+                                "Connection dropped — reconnecting listener",
+                            )
+                            await asyncio.wait_for(self.client.connect(), timeout=20)
+                        reconnect_fails = 0
+                    except Exception as exc:
+                        reconnect_fails += 1
+                        self.database.log_error("telegram_reconnect", str(exc))
+                        if reconnect_fails >= 3:
+                            self.last_error = f"Lost Telegram connection: {exc}"
+                            break  # finally sets running=False -> watchdog revives
+                        await asyncio.sleep(5)
+                        continue
+
                     await self._poll_recent_messages(monitored, catchup_since, message_callback)
                     next_poll = time.monotonic() + 5
                 await asyncio.sleep(0.5)
