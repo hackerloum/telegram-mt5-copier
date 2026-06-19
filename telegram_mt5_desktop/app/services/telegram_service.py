@@ -187,6 +187,12 @@ class TelegramService:
     async def _listen(self, channels, message_callback):
         try:
             await self._connect()
+            # Prime the entity cache BEFORE resolving channels. Telethon cannot
+            # resolve a private channel by its numeric -100… ID unless it has
+            # already cached that channel's access_hash. Loading the dialog list
+            # once populates that cache for every chat the account is in,
+            # including private VIP channels that have no public @username.
+            await self._prime_dialogs()
             monitored = await self._resolve_channels(channels)
             if not monitored:
                 raise RuntimeError(
@@ -256,6 +262,19 @@ class TelegramService:
             await self._disconnect_client()
             self.running = False
 
+    async def _prime_dialogs(self) -> None:
+        """Load the account's dialog list so private channels (joined by numeric
+        -100… ID with no public @username) get their access_hash cached.
+        Without this, get_entity(-100…) raises 'Cannot find any entity' even
+        when the account IS a member. Best-effort: a failure here must not
+        block the listener from starting on its public channels."""
+        try:
+            await asyncio.wait_for(self.client.get_dialogs(limit=None), timeout=60)
+        except Exception as exc:
+            self.database.log_error(
+                "telegram_dialogs", f"Could not prime dialog cache: {exc}"
+            )
+
     async def _resolve_channels(self, channels: list[str]) -> dict[int, str]:
         # Resolve all channels CONCURRENTLY — serial resolution of many channels
         # over a proxy can take longer than the startup window and cause a false
@@ -272,7 +291,14 @@ class TelegramService:
 
     async def _resolve_one(self, identifier: str) -> dict[int, str]:
         try:
-            entity = await self.client.get_entity(identifier)
+            # A numeric identifier (private channel, e.g. -1002422665513) must be
+            # looked up as an int; passing the string can fail to match the
+            # cached entity.
+            lookup = identifier
+            stripped = identifier.lstrip("-")
+            if stripped.isdigit():
+                lookup = int(identifier)
+            entity = await self.client.get_entity(lookup)
             peer_id = telethon_utils.get_peer_id(entity)
             raw_id = getattr(entity, "id", None)
             # Use the STORED identifier as the dispatch label so per-channel
