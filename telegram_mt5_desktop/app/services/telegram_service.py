@@ -241,17 +241,46 @@ class TelegramService:
                                 "Connection dropped — reconnecting listener",
                             )
                             await asyncio.wait_for(self.client.connect(), timeout=20)
+
+                        # ZOMBIE-SOCKET GUARD: is_connected() only checks the
+                        # local transport, so a silently-severed VPS connection
+                        # still reports True while every request hangs forever.
+                        # Without a timeout the poll below would freeze this loop
+                        # permanently — app says "connected" but is stone deaf.
+                        # wait_for turns that hang into an error we can heal.
+                        await asyncio.wait_for(
+                            self._poll_recent_messages(
+                                monitored, catchup_since, message_callback
+                            ),
+                            timeout=45,
+                        )
                         reconnect_fails = 0
                     except Exception as exc:
                         reconnect_fails += 1
-                        self.database.log_error("telegram_reconnect", str(exc))
+                        reason = (
+                            "Poll stalled (zombie connection) — forcing full reconnect"
+                            if isinstance(exc, asyncio.TimeoutError)
+                            else str(exc)
+                        )
+                        self.database.log_error("telegram_reconnect", reason)
+                        # A zombie socket must be torn down, not reused: a bare
+                        # connect() on a half-dead client can hang again.
+                        try:
+                            await asyncio.wait_for(self._disconnect_client(), timeout=15)
+                        except Exception:
+                            pass
+                        try:
+                            await asyncio.wait_for(self.client.connect(), timeout=20)
+                        except Exception as reconnect_exc:
+                            self.database.log_error(
+                                "telegram_reconnect", f"Reconnect failed: {reconnect_exc}"
+                            )
                         if reconnect_fails >= 3:
                             self.last_error = f"Lost Telegram connection: {exc}"
                             break  # finally sets running=False -> watchdog revives
                         await asyncio.sleep(5)
                         continue
 
-                    await self._poll_recent_messages(monitored, catchup_since, message_callback)
                     next_poll = time.monotonic() + 5
                 await asyncio.sleep(0.5)
         except Exception as exc:
