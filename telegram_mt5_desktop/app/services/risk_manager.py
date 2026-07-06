@@ -74,6 +74,22 @@ class RiskManager:
             pnl = self.database.todays_local_pnl()
             if pnl <= -abs(risk["daily_loss_limit"]):
                 return ValidationResult(False, "Daily loss limit reached", lot)
+        # Drawdown auto-pause: stop taking new signals for the rest of the day
+        # once today's realised loss exceeds N% of the account balance.
+        if risk.get("drawdown_pause_percent", 0.0) > 0:
+            info = self.mt5.account_info()
+            balance = float(info.get("balance", 0.0) or 0.0) if info else 0.0
+            if balance > 0:
+                pnl = self.database.todays_local_pnl()
+                limit = balance * risk["drawdown_pause_percent"] / 100.0
+                if pnl <= -limit:
+                    return ValidationResult(
+                        False,
+                        f"Drawdown pause: today's loss {pnl:.2f} exceeds "
+                        f"{risk['drawdown_pause_percent']:g}% of balance ({balance:.2f}) — "
+                        "no new trades until tomorrow",
+                        lot,
+                    )
         if risk["demo_mode"] and not self.mt5.is_demo_account():
             return ValidationResult(
                 False,

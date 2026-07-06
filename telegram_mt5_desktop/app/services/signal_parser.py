@@ -66,9 +66,17 @@ class SignalParser:
             telegram_message_id=telegram_message_id,
         )
 
+    # Filler words that appear right after BUY/SELL and get mistaken for the
+    # symbol (e.g. "XAUUSD | BUY NOW" parsed as symbol NOW → "no tick for NOW").
+    FILLER_WORDS = {
+        "NOW", "TODAY", "HERE", "THIS", "IT", "ALL", "MORE", "THE", "AT",
+        "LIMIT", "STOP", "ZONE", "SIGNAL", "ENTRY", "ASAP", "AGAIN",
+    }
+    ANY_SYMBOL_RE = re.compile(r"\b([A-Z]{3,10}(?:/[A-Z]{3,6})?m?)\b")
+
     def _find_order(self, text: str) -> tuple[str, str] | None:
         symbol_first = self.SYMBOL_FIRST_RE.search(text)
-        if symbol_first:
+        if symbol_first and symbol_first.group(1).upper() not in self.FILLER_WORDS:
             return (
                 symbol_first.group(2).upper(),
                 normalize_symbol(symbol_first.group(1)),
@@ -76,11 +84,25 @@ class SignalParser:
 
         direction_first = self.DIRECTION_FIRST_RE.search(text)
         if direction_first:
-            return (
-                direction_first.group(1).upper(),
-                normalize_symbol(direction_first.group(2)),
-            )
+            direction = direction_first.group(1).upper()
+            symbol = direction_first.group(2).upper()
+            if symbol in self.FILLER_WORDS:
+                rescued = self._rescue_symbol(text)
+                if rescued is None:
+                    return None
+                symbol = rescued
+            return direction, normalize_symbol(symbol)
 
+        return None
+
+    def _rescue_symbol(self, text: str) -> str | None:
+        """When the token after BUY/SELL is filler (NOW, TODAY…), find the real
+        symbol elsewhere in the message (e.g. 'XAUUSD | BUY NOW')."""
+        skip = self.FILLER_WORDS | {"BUY", "SELL", "TP", "SL", "AND", "FOR", "WITH"}
+        for match in self.ANY_SYMBOL_RE.finditer(text):
+            candidate = match.group(1)
+            if candidate.upper() not in skip:
+                return candidate
         return None
 
     def _find_entry_range(self, text: str) -> tuple[float, float] | None:

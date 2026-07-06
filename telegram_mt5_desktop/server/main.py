@@ -9,6 +9,9 @@ from server.routes import copier, channels, positions, signals, settings, symbol
 from server.routes.setup import router as setup_router
 from server.routes.auth import router as auth_router
 from server.deps import telegram, mt5, executor, database, settings as svc
+from app.services.notification_service import NotificationService
+
+notifier = NotificationService(svc)
 
 
 async def _pending_loop():
@@ -165,6 +168,53 @@ async def _automation_loop():
 
 
 _withdrawal_alerted = False
+_downtime_alerted = False
+_last_report_date: str | None = None
+
+
+def _build_daily_report() -> str:
+    """One-paragraph evening summary: P/L, trades, best/worst channel, balance."""
+    from datetime import date
+    today = date.today()
+    stats = database.stats_since(today)
+    perf = [dict(r) for r in database.channel_performance(today)]
+    traded = [p for p in perf if (p.get("pnl") or 0) != 0]
+    best = max(traded, key=lambda p: p["pnl"]) if traded else None
+    worst = min(traded, key=lambda p: p["pnl"]) if traded else None
+    info = mt5.account_info() or {}
+    balance = float(info.get("balance", 0.0) or 0.0)
+    equity = float(info.get("equity", 0.0) or 0.0)
+
+    lines = [
+        f"📊 Daily report — {today.isoformat()}",
+        f"P/L today: {float(stats.get('pnl', 0.0) or 0.0):+.2f} USD",
+        f"Signals executed: {stats.get('executed', 0)} | failed: {stats.get('failed', 0)}",
+    ]
+    if best:
+        lines.append(f"Best channel: {best['channel']} ({best['pnl']:+.2f})")
+    if worst and worst is not best:
+        lines.append(f"Worst channel: {worst['channel']} ({worst['pnl']:+.2f})")
+    lines.append(f"Balance: {balance:.2f} | Equity: {equity:.2f}")
+    return "\n".join(lines)
+
+
+def _maybe_send_daily_report(risk: dict) -> None:
+    """Send the summary once per day at the configured hour (default 20:00)."""
+    global _last_report_date
+    if not risk.get("daily_report_enabled", True):
+        return
+    from datetime import datetime as _dt
+    now = _dt.now()
+    today_key = now.date().isoformat()
+    if _last_report_date == today_key:
+        return
+    if now.hour < int(risk.get("daily_report_hour", 20) or 20):
+        return
+    _last_report_date = today_key
+    try:
+        notifier.send(_build_daily_report())
+    except Exception as exc:
+        database.log_error("daily_report", str(exc))
 
 
 def _check_withdrawal_target(risk: dict) -> str | None:
@@ -210,6 +260,9 @@ async def _watchdog_loop():
                     "Withdrawal alert", None, None, None, "info",
                 )
 
+            # Daily Telegram report (once per day at the configured hour)
+            await loop.run_in_executor(None, lambda: _maybe_send_daily_report(risk))
+
             # Reconnect MT5 if account_info returns None (connection dropped)
             if mt5.connected and mt5.account_info() is None:
                 mt5.connected = False
@@ -218,11 +271,22 @@ async def _watchdog_loop():
 
             # Restart Telegram if copier should be running but isn't
             from server.routes.copier import _copier_should_run, _message_callback
+            global _downtime_alerted
             if _copier_should_run and not telegram.running:
                 ok, message = await loop.run_in_executor(
                     None, lambda: telegram.start(_message_callback)
                 )
                 await ws_manager.broadcast({"type": "signal", "text": f"Watchdog: {message}"})
+                # Downtime alert: listener died and the restart did NOT bring
+                # it back — tell the user's phone instead of failing silently.
+                if not ok and not _downtime_alerted and risk.get("downtime_alerts_enabled", True):
+                    _downtime_alerted = True
+                    await loop.run_in_executor(None, lambda: notifier.send(
+                        f"🚨 COPIER DOWN: Telegram listener died and restart failed "
+                        f"({message}). Check the VPS."
+                    ))
+            elif telegram.running and telegram.ready:
+                _downtime_alerted = False  # healthy again — re-arm the alert
 
             # Sync MT5 history into DB.
             # Realised P/L lands on the CLOSING deal, which has a different

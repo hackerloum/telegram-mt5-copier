@@ -77,8 +77,10 @@ export default function RiskSettings() {
       <Section title="Position Sizing">
         <Field label="Default lot" k="default_lot" type="number" />
         <Field label="Max lot" k="max_lot" type="number" />
+        <Field label="Risk % per signal (0 = fixed lot)" k="risk_percent" type="number" />
         <Field label="Max open trades" k="max_open_trades" type="number" />
-        <Field label="Daily loss limit" k="daily_loss_limit" type="number" />
+        <Field label="Daily loss limit ($)" k="daily_loss_limit" type="number" />
+        <Field label="Drawdown pause (% of balance, 0 = off)" k="drawdown_pause_percent" type="number" />
         <Field label="Withdrawal alert at ($)" k="withdrawal_alert_amount" type="number" />
         <Field label="Pending expiry (min)" k="pending_expiry_minutes" type="number" />
         <Field label="Max spread" k="max_spread" type="number" />
@@ -99,6 +101,7 @@ export default function RiskSettings() {
         <Field label="Slippage guard"   k="slippage_guard"   type="number" />
         <Field label="Max entry chase (0 = strict)"  k="entry_chase_max"  type="number" />
         <Field label="TP buffer (fill early)"        k="tp_buffer"        type="number" />
+        <Field label="Price sanity (% from live, 0 = off)"  k="price_sanity_percent"  type="number" />
       </Section>
 
       <Section title="Breakeven & Trailing Stop">
@@ -145,6 +148,9 @@ export default function RiskSettings() {
         <Toggle label="Telegram alerts"        k="telegram_alerts_enabled" />
         <Field  label="Telegram bot token"     k="telegram_bot_token" />
         <Field  label="Telegram chat ID"       k="telegram_alert_chat_id" />
+        <Toggle label="Daily Telegram report"  k="daily_report_enabled"    desc="Evening summary: P/L, trades, best/worst channel, balance" />
+        <Field  label="Report hour (0-23)"     k="daily_report_hour"       type="number" />
+        <Toggle label="Downtime alerts"        k="downtime_alerts_enabled" desc="Ping your Telegram if the listener dies and can't self-heal" />
       </Section>
     </div>
   );

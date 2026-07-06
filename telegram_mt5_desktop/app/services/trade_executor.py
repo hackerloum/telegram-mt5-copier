@@ -114,6 +114,16 @@ class TradeExecutor:
         if self.risk.settings.get_bool("ai_enabled", False):
             api_key = self.risk.settings.get("claude_api_key", "")
             min_score = self.risk.settings.get_int("ai_min_score", 6)
+            # Per-channel override: a trusted VIP can run a lower bar than
+            # spammy public channels (channels.ai_min_score, NULL = use global).
+            gate_profile = self.database.get_channel_profile(channel)
+            if gate_profile is not None:
+                try:
+                    override = gate_profile["ai_min_score"]
+                except (IndexError, KeyError):
+                    override = None
+                if override is not None and int(override) > 0:
+                    min_score = int(override)
             if api_key:
                 try:
                     from app.services.ai_service import AIService
@@ -318,6 +328,28 @@ class TradeExecutor:
 
         live_price = float(tick["ask"] if signal.direction == "BUY" else tick["bid"])
 
+        # Price-sanity guard: reject stale signals whose prices belong to a
+        # different era (old messages re-read by the poll, e.g. gold at 1704
+        # when the market trades at 4200). Reference = entry mid if present,
+        # otherwise the SL.
+        sanity_pct = float(risk_settings.get("price_sanity_percent", 15.0) or 0.0)
+        if sanity_pct > 0 and live_price > 0:
+            if signal.entry_low is not None and signal.entry_high is not None:
+                reference = (float(signal.entry_low) + float(signal.entry_high)) / 2.0
+            else:
+                reference = float(signal.sl or 0.0)
+            if reference > 0:
+                deviation = abs(reference - live_price) / live_price * 100.0
+                if deviation > sanity_pct:
+                    reason = (
+                        f"Stale signal rejected: price {reference:g} is {deviation:.1f}% "
+                        f"away from live {live_price:g} (limit {sanity_pct:g}%)"
+                    )
+                    self.database.update_signal_result(
+                        signal_id, live_price, reason, None, None, reason, "failed"
+                    )
+                    return TradeResult(False, reason, price=live_price)
+
         # Late-signal handling: if the market has already passed SOME of the
         # TPs (fast move before we could execute), drop those and trade the
         # remaining valid targets instead of rejecting the whole signal.
@@ -339,6 +371,16 @@ class TradeExecutor:
                 lot_plan = self._lot_plan(profile, len(tp_levels))
                 signal.tp_levels = sorted(set(reachable)) if signal.direction == "BUY" else sorted(set(reachable), reverse=True)
                 signal.tp = signal.tp_levels[0]
+
+        # Risk-% position sizing: when risk_percent > 0 the lot is computed so
+        # the WHOLE signal (all orders together) risks exactly that % of the
+        # account balance if the SL is hit. Overrides fixed lots; falls back to
+        # the fixed plan when balance/symbol data is unavailable.
+        risk_plan = self._risk_percent_lot_plan(
+            signal, live_price, len(tp_levels), risk_settings
+        )
+        if risk_plan:
+            lot_plan = risk_plan
 
         validation = self.risk.validate(
             signal,
@@ -693,6 +735,56 @@ class TradeExecutor:
         except ValueError:
             return None
         return counts if any(counts) else None
+
+    def _risk_percent_lot_plan(
+        self, signal, live_price: float, order_count: int, risk_settings: dict
+    ) -> list[float] | None:
+        """Compute per-order lots so the whole signal risks risk_percent% of
+        the account balance at the SL. Returns None when disabled or when any
+        required data (balance, SL, symbol tick value) is missing — caller
+        keeps the fixed-lot plan."""
+        try:
+            pct = float(risk_settings.get("risk_percent", 0.0) or 0.0)
+            if pct <= 0 or order_count <= 0:
+                return None
+            sl = float(signal.sl or 0.0)
+            if sl <= 0 or live_price <= 0:
+                return None
+            sl_distance = abs(live_price - sl)
+            if sl_distance <= 0:
+                return None
+
+            info = self.mt5.account_info()
+            balance = float(info.get("balance", 0.0) or 0.0) if info else 0.0
+            if balance <= 0:
+                return None
+
+            sym = self.mt5.symbol_info(signal.symbol)
+            if not sym:
+                return None
+            tick_value = float(sym.get("trade_tick_value", 0.0) or 0.0)
+            tick_size = float(sym.get("trade_tick_size", 0.0) or 0.0)
+            if tick_value <= 0 or tick_size <= 0:
+                return None
+            # $ P/L per 1.0 lot per 1.0 unit of price movement
+            value_per_unit = tick_value / tick_size
+
+            volume_step = float(sym.get("volume_step", 0.01) or 0.01)
+            volume_min = float(sym.get("volume_min", 0.01) or 0.01)
+            max_lot = float(risk_settings.get("max_lot", 0.10) or 0.10)
+
+            risk_amount = balance * pct / 100.0
+            per_order_risk = risk_amount / order_count
+            raw_lot = per_order_risk / (sl_distance * value_per_unit)
+            # Snap DOWN to the volume step so we never risk more than asked.
+            stepped = max(int(raw_lot / volume_step) * volume_step, volume_min)
+            lot = round(min(stepped, max_lot), 2)
+            if lot <= 0:
+                return None
+            return [lot for _ in range(order_count)]
+        except Exception as exc:
+            self.database.log_error("risk_sizing", str(exc))
+            return None
 
     def _lot_plan(self, profile, order_count: int) -> list[float]:
         risk = self.risk.settings.all_risk_settings()

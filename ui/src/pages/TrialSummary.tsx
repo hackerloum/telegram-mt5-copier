@@ -12,6 +12,7 @@ type StatPeriod = {
 type ChannelRow = {
   channel: string; signals: number; pnl: number;
   executed: number; waiting: number; failed: number;
+  wins: number; losses: number; avg_win: number; avg_loss: number;
 };
 
 function PeriodCard({ title, data }: { title: string; data: StatPeriod | undefined }) {
@@ -83,7 +84,7 @@ export default function TrialSummary() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-muted-foreground text-xs uppercase tracking-wide">
-                  {["Channel", "Signals", "Executed", "Waiting", "Failed", "P/L"].map(h => (
+                  {["Channel", "Signals", "Executed", "Win rate", "Avg win", "Avg loss", "Failed", "P/L"].map(h => (
                     <th key={h} className="px-4 py-2.5 text-left font-semibold">{h}</th>
                   ))}
                 </tr>
@@ -91,12 +92,24 @@ export default function TrialSummary() {
               <tbody>
                 {channels.map(ch => {
                   const pnl = parseFloat(String(ch.pnl ?? 0));
+                  const wins = Number(ch.wins ?? 0);
+                  const losses = Number(ch.losses ?? 0);
+                  const closed = wins + losses;
+                  const winRate = closed > 0 ? (wins / closed) * 100 : null;
                   return (
                     <tr key={ch.channel} className="border-b border-border hover:bg-muted/20">
                       <td className="px-4 py-2.5 font-medium text-foreground">{ch.channel}</td>
                       <td className="px-4 py-2.5 text-muted-foreground">{ch.signals}</td>
                       <td className="px-4 py-2.5 text-green-400">{ch.executed}</td>
-                      <td className="px-4 py-2.5 text-yellow-400">{ch.waiting}</td>
+                      <td className={`px-4 py-2.5 font-medium ${winRate === null ? "text-muted-foreground" : winRate >= 50 ? "text-green-400" : "text-red-400"}`}>
+                        {winRate === null ? "—" : `${winRate.toFixed(0)}% (${wins}/${closed})`}
+                      </td>
+                      <td className="px-4 py-2.5 text-green-400">
+                        {Number(ch.avg_win ?? 0) > 0 ? `+${Number(ch.avg_win).toFixed(2)}` : "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-red-400">
+                        {Number(ch.avg_loss ?? 0) < 0 ? Number(ch.avg_loss).toFixed(2) : "—"}
+                      </td>
                       <td className="px-4 py-2.5 text-red-400">{ch.failed}</td>
                       <td className={`px-4 py-2.5 font-bold ${pnl > 0 ? "text-green-400" : pnl < 0 ? "text-red-400" : "text-muted-foreground"}`}>
                         {pnl >= 0 ? "+" : ""}{pnl.toFixed(2)}

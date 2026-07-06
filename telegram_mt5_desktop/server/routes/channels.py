@@ -21,6 +21,7 @@ class ProfileUpdate(BaseModel):
     disable_sl: bool = False
     disable_tp: bool = False
     tp_distribution: str = ""
+    ai_min_score: int | None = None
 
 
 @router.get("/channels")
@@ -41,6 +42,7 @@ def save_profiles(profiles: list[ProfileUpdate]):
             p.id, p.lot_override, p.max_trades_per_signal,
             p.pending_expiry_minutes, p.tp_mode, p.lot_mode, p.execution_mode,
             p.reverse_signal, p.disable_sl, p.disable_tp, p.tp_distribution,
+            p.ai_min_score,
         )
     return {"ok": True}
 

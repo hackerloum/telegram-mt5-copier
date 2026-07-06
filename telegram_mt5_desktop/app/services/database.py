@@ -128,6 +128,7 @@ class Database:
         self._add_column(cur, "channels", "disable_sl", "INTEGER NOT NULL DEFAULT 0")
         self._add_column(cur, "channels", "disable_tp", "INTEGER NOT NULL DEFAULT 0")
         self._add_column(cur, "channels", "tp_distribution", "TEXT NOT NULL DEFAULT ''")
+        self._add_column(cur, "channels", "ai_min_score", "INTEGER")
         self._add_column(cur, "signals", "ai_score", "INTEGER")
         self._add_column(cur, "signals", "ai_reason", "TEXT")
 
@@ -194,18 +195,21 @@ class Database:
         disable_sl: bool = False,
         disable_tp: bool = False,
         tp_distribution: str = "",
+        ai_min_score=None,
     ) -> None:
         with self._lock:
             self._conn.execute(
                 """UPDATE channels SET
                      lot_override=?, max_trades_per_signal=?, pending_expiry_minutes=?,
                      tp_mode=?, lot_mode=?, execution_mode=?,
-                     reverse_signal=?, disable_sl=?, disable_tp=?, tp_distribution=?
+                     reverse_signal=?, disable_sl=?, disable_tp=?, tp_distribution=?,
+                     ai_min_score=?
                    WHERE id=?""",
                 (lot_override, max_trades_per_signal, pending_expiry_minutes,
                  tp_mode, lot_mode, execution_mode,
                  int(reverse_signal), int(disable_sl), int(disable_tp),
                  str(tp_distribution or ""),
+                 ai_min_score,
                  channel_id),
             )
             self._conn.commit()
@@ -214,7 +218,8 @@ class Database:
         sql = """
             SELECT id, identifier, enabled, lot_override, max_trades_per_signal,
                    pending_expiry_minutes, tp_mode, lot_mode, execution_mode,
-                   reverse_signal, disable_sl, disable_tp, tp_distribution
+                   reverse_signal, disable_sl, disable_tp, tp_distribution,
+                   ai_min_score
             FROM channels
         """
         params: Iterable = ()
@@ -235,7 +240,8 @@ class Database:
                 f"""
                 SELECT id, identifier, enabled, lot_override, max_trades_per_signal,
                        pending_expiry_minutes, tp_mode, lot_mode, execution_mode,
-                       reverse_signal, disable_sl, disable_tp, tp_distribution
+                       reverse_signal, disable_sl, disable_tp, tp_distribution,
+                       ai_min_score
                 FROM channels
                 WHERE identifier IN ({placeholders})
                 LIMIT 1
@@ -535,7 +541,11 @@ class Database:
                            COALESCE(SUM(t.profit), 0) AS pnl,
                            SUM(CASE WHEN s.status IN ('success', 'partial_success') THEN 1 ELSE 0 END) AS executed,
                            SUM(CASE WHEN s.status = 'pending_entry' THEN 1 ELSE 0 END) AS waiting,
-                           SUM(CASE WHEN s.status = 'failed' THEN 1 ELSE 0 END) AS failed
+                           SUM(CASE WHEN s.status = 'failed' THEN 1 ELSE 0 END) AS failed,
+                           SUM(CASE WHEN t.profit > 0 THEN 1 ELSE 0 END) AS wins,
+                           SUM(CASE WHEN t.profit < 0 THEN 1 ELSE 0 END) AS losses,
+                           COALESCE(AVG(CASE WHEN t.profit > 0 THEN t.profit END), 0) AS avg_win,
+                           COALESCE(AVG(CASE WHEN t.profit < 0 THEN t.profit END), 0) AS avg_loss
                     FROM signals s
                     LEFT JOIN trades t ON t.signal_id = s.id
                     WHERE DATE(s.created_at) >= ?

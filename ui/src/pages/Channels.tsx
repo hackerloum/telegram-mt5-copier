@@ -24,6 +24,7 @@ type Channel = {
   disable_sl: number;
   disable_tp: number;
   tp_distribution: string;
+  ai_min_score: number | null;
 };
 
 type Edits = Record<number, Partial<Channel>>;
@@ -54,6 +55,9 @@ export default function Channels() {
       disable_sl:     !!(edits[ch.id]?.disable_sl ?? ch.disable_sl),
       disable_tp:     !!(edits[ch.id]?.disable_tp ?? ch.disable_tp),
       tp_distribution: String(edits[ch.id]?.tp_distribution ?? ch.tp_distribution ?? ""),
+      ai_min_score: edits[ch.id]?.ai_min_score !== undefined
+        ? edits[ch.id]?.ai_min_score
+        : ch.ai_min_score ?? null,
     }));
     saveProfiles.mutate(profiles, { onSuccess: () => setEdits({}) });
   }
@@ -98,7 +102,7 @@ export default function Channels() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-muted-foreground text-xs uppercase tracking-wide">
-                  {["On", "Channel", "Lot", "Max TP", "Expiry min", "TP mode", "Lot mode", "Execution", "Reverse", "No SL", "No TP", "TP split", ""].map(h => (
+                  {["On", "Channel", "Lot", "Max TP", "Expiry min", "TP mode", "Lot mode", "Execution", "Reverse", "No SL", "No TP", "TP split", "AI min", ""].map(h => (
                     <th key={h} className="px-4 py-2.5 text-left font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -207,6 +211,17 @@ export default function Channels() {
                         onChange={e => patch(ch.id, "tp_distribution", e.target.value)}
                       />
                     </td>
+                    <td className="px-3 py-2">
+                      <Input
+                        className="h-7 w-16 text-xs"
+                        type="number"
+                        min={1}
+                        max={10}
+                        placeholder="global"
+                        defaultValue={ch.ai_min_score ?? ""}
+                        onChange={e => patch(ch.id, "ai_min_score", e.target.value ? parseInt(e.target.value) : null)}
+                      />
+                    </td>
                     <td className="px-4 py-2">
                       <Button
                         variant="ghost"
@@ -221,7 +236,7 @@ export default function Channels() {
                 ))}
                 {(channels as Channel[]).length === 0 && (
                   <tr>
-                    <td colSpan={13} className="px-4 py-10 text-center text-muted-foreground text-sm">
+                    <td colSpan={14} className="px-4 py-10 text-center text-muted-foreground text-sm">
                       No channels added yet
                     </td>
                   </tr>
