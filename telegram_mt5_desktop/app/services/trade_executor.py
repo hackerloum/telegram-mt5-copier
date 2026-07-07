@@ -425,6 +425,15 @@ class TradeExecutor:
             )
             return TradeResult(False, validation.reason, price=live_price)
 
+        # Export the validated signal for the SignalScalper EA (best-effort;
+        # a write failure must never block trade execution).
+        self._export_signal_csv(
+            signal,
+            live_price,
+            tp_levels[0] if tp_levels else float(signal.tp or 0.0),
+            lot_plan[0] if lot_plan else self.risk.settings.get_float("default_lot", 0.01),
+        )
+
         guard_tick = self.mt5.symbol_tick(signal.symbol)
         if guard_tick:
             guard_price = float(guard_tick["ask"] if signal.direction == "BUY" else guard_tick["bid"])
@@ -670,6 +679,25 @@ class TradeExecutor:
             source_channel=channel,
             telegram_message_id=message_id,
         )
+
+    SIGNAL_EXPORT_PATH = r"C:\MT5Signals\signal.csv"
+
+    def _export_signal_csv(self, signal, entry: float, tp1: float, lot: float) -> None:
+        """Write the active signal for the SignalScalper EA:
+        direction,entry,sl,tp1,symbol,lot — one line, overwritten per signal.
+        Best-effort: silently ignores any error so the main execution flow
+        can never be broken by a disk problem."""
+        try:
+            import os
+            os.makedirs(os.path.dirname(self.SIGNAL_EXPORT_PATH), exist_ok=True)
+            line = (
+                f"{signal.direction},{float(entry):.5f},{float(signal.sl or 0.0):.5f},"
+                f"{float(tp1 or 0.0):.5f},{signal.symbol},{float(lot):.2f}\n"
+            )
+            with open(self.SIGNAL_EXPORT_PATH, "w", encoding="ascii") as handle:
+                handle.write(line)
+        except Exception:
+            pass
 
     def _apply_symbol_mapping(self, signal) -> None:
         mapped = self.database.mapped_symbol(signal.symbol)
