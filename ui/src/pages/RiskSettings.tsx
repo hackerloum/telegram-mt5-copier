@@ -90,6 +90,7 @@ export default function RiskSettings() {
         <Toggle label="Kill switch"              k="kill_switch"                    desc="Reject all new signals immediately" />
         <Toggle label="Demo mode only"           k="demo_mode"                      desc="Reject if not a demo account" />
         <Toggle label="One signal per symbol"    k="execute_one_signal_per_symbol" />
+        <Toggle label="Layered zone entries"     k="layer_entries"                  desc="Spread orders across the entry range: first at market, deeper layers as limit orders at better prices" />
         <Toggle label="Partial close mode"       k="partial_close_enabled" />
         <Toggle label="Trial statistics mode"    k="trial_mode" />
         <Toggle label="Connection watchdog"      k="watchdog_enabled" />

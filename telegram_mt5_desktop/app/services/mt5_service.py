@@ -188,6 +188,52 @@ class MT5Service:
             return []
         return [deal._asdict() for deal in deals]
 
+    def order_send_limit(
+        self,
+        symbol: str,
+        direction: str,
+        lot: float,
+        sl: float,
+        tp: float,
+        price: float,
+    ) -> dict[str, Any]:
+        """Place a pending LIMIT order (used for layered zone entries: deeper
+        layers of a scalping range rest at better prices until the market
+        pushes into them)."""
+        if mt5 is None:
+            return {
+                "retcode": None,
+                "order": None,
+                "deal": None,
+                "comment": "MetaTrader5 package is not installed",
+            }
+
+        order_type = (
+            mt5.ORDER_TYPE_BUY_LIMIT if direction == "BUY" else mt5.ORDER_TYPE_SELL_LIMIT
+        )
+        request = {
+            "action": mt5.TRADE_ACTION_PENDING,
+            "symbol": symbol,
+            "volume": lot,
+            "type": order_type,
+            "price": price,
+            "sl": sl,
+            "tp": tp,
+            "magic": 20260529,
+            "comment": "Telegram MT5 Copier",
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": mt5.ORDER_FILLING_RETURN,
+        }
+        result = mt5.order_send(request)
+        if result is None:
+            return {
+                "retcode": None,
+                "order": None,
+                "deal": None,
+                "comment": str(mt5.last_error()),
+            }
+        return result._asdict()
+
     def order_send_market(
         self,
         symbol: str,
