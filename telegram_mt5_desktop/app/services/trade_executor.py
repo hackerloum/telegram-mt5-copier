@@ -465,65 +465,16 @@ class TradeExecutor:
             tp_levels = [tp_levels[-1]]
             lot_plan = [sum(lot_plan)]
 
-        # Layered zone entries: a scalping range (e.g. SELL 4144.7-4154.7)
-        # means "enter in layers across the zone", NOT "dump every order at the
-        # first touch". Spread the orders evenly across the range: layers the
-        # market has already reached go in at market; deeper layers rest as
-        # LIMIT orders at better prices that fill if price pushes further into
-        # the zone. First layer = the edge price touches first (low for SELL,
-        # high for BUY); the deepest layer carries the furthest TP.
-        layer_prices: list[float] | None = None
-        if (
-            risk_settings.get("layer_entries", True)
-            and signal.entry_low is not None
-            and signal.entry_high is not None
-            and float(signal.entry_high) > float(signal.entry_low)
-            and len(tp_levels) > 1
-        ):
-            low, high = float(signal.entry_low), float(signal.entry_high)
-            count = len(tp_levels)
-            step = (high - low) / (count - 1)
-            ascending = [low + i * step for i in range(count)]
-            layer_prices = (
-                ascending if signal.direction == "SELL" else list(reversed(ascending))
-            )
-
-        price_tick = guard_tick or tick
-        ask = float(price_tick.get("ask", live_price) or live_price)
-        bid = float(price_tick.get("bid", live_price) or live_price)
-
         order_results = []
-        for index, (tp, lot) in enumerate(zip(tp_levels, lot_plan)):
-            entry_used = live_price
-            pending_price = None
-            if layer_prices is not None:
-                layer = layer_prices[index]
-                # A limit must sit on the profitable side of the current
-                # market; layers already passed just execute at market.
-                if signal.direction == "SELL" and layer > ask:
-                    pending_price = layer
-                elif signal.direction == "BUY" and layer < bid:
-                    pending_price = layer
-
-            if pending_price is not None:
-                entry_used = pending_price
-                result = self.mt5.order_send_limit(
-                    signal.symbol,
-                    signal.direction,
-                    lot,
-                    signal.sl,
-                    tp,
-                    pending_price,
-                )
-            else:
-                result = self.mt5.order_send_market(
-                    signal.symbol,
-                    signal.direction,
-                    lot,
-                    signal.sl,
-                    tp,
-                    live_price,
-                )
+        for tp, lot in zip(tp_levels, lot_plan):
+            result = self.mt5.order_send_market(
+                signal.symbol,
+                signal.direction,
+                lot,
+                signal.sl,
+                tp,
+                live_price,
+            )
             retcode = result.get("retcode")
             ticket = result.get("order") or result.get("deal")
             success = retcode == self.mt5.SUCCESS_RETCODE
@@ -534,8 +485,6 @@ class TradeExecutor:
                     "ticket": ticket,
                     "success": success,
                     "comment": result.get("comment"),
-                    "pending": pending_price is not None,
-                    "entry": entry_used,
                     "raw": result,
                 }
             )
@@ -552,7 +501,7 @@ class TradeExecutor:
                 signal.symbol,
                 signal.direction,
                 lot,
-                entry_used,
+                live_price,
                 signal.sl,
                 tp,
                 retcode,
@@ -590,17 +539,10 @@ class TradeExecutor:
                 for result in failed_results
             )
 
-        layered_count = sum(1 for result in order_results if result.get("pending"))
-        layered_note = ""
-        if layered_count:
-            layered_note = (
-                f"; {layered_count} layered limit order(s) across "
-                f"{signal.entry_low:g}-{signal.entry_high:g}"
-            )
         self.database.update_signal_result(
             signal_id,
             live_price,
-            f"{validation.reason}; sent {success_count}/{len(order_results)} TP orders{layered_note}",
+            f"{validation.reason}; sent {success_count}/{len(order_results)} TP orders",
             retcodes_text,
             tickets_text,
             error_reason,
