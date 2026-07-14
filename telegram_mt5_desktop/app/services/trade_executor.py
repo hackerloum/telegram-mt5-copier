@@ -467,40 +467,26 @@ class TradeExecutor:
 
         # Layered zone entries: a scalping range (e.g. SELL 4144.7-4154.7)
         # means "enter in layers across the zone", NOT "dump every order at the
-        # first touch". Layers are per TP GROUP, not per order: with a "3,2"
-        # distribution the plan is [TP1,TP1,TP1,TP2,TP2] — the whole TP1 batch
-        # is ONE layer at the first-touched edge (so a shallow touch still
-        # opens the full batch, the 3,2 rule respected), and the TP2 batch is
-        # a deeper layer that fills only if price pushes further into the zone
-        # at a better price. Layers already reached go at market; deeper ones
-        # rest as LIMIT orders. First layer = low edge for SELL, high for BUY.
+        # first touch". Spread the orders evenly across the range: layers the
+        # market has already reached go in at market; deeper layers rest as
+        # LIMIT orders at better prices that fill if price pushes further into
+        # the zone. First layer = the edge price touches first (low for SELL,
+        # high for BUY); the deepest layer carries the furthest TP.
         layer_prices: list[float] | None = None
         if (
             risk_settings.get("layer_entries", True)
             and signal.entry_low is not None
             and signal.entry_high is not None
             and float(signal.entry_high) > float(signal.entry_low)
+            and len(tp_levels) > 1
         ):
-            groups: list[float] = []
-            for tp in tp_levels:
-                if not groups or groups[-1] != tp:
-                    groups.append(tp)
-            group_count = len(groups)
-            if group_count > 1:
-                low, high = float(signal.entry_low), float(signal.entry_high)
-                step = (high - low) / (group_count - 1)
-                ascending = [low + i * step for i in range(group_count)]
-                group_layers = (
-                    ascending if signal.direction == "SELL" else list(reversed(ascending))
-                )
-                layer_prices = []
-                group_index = -1
-                last_tp = None
-                for tp in tp_levels:
-                    if last_tp is None or tp != last_tp:
-                        group_index += 1
-                        last_tp = tp
-                    layer_prices.append(group_layers[group_index])
+            low, high = float(signal.entry_low), float(signal.entry_high)
+            count = len(tp_levels)
+            step = (high - low) / (count - 1)
+            ascending = [low + i * step for i in range(count)]
+            layer_prices = (
+                ascending if signal.direction == "SELL" else list(reversed(ascending))
+            )
 
         price_tick = guard_tick or tick
         ask = float(price_tick.get("ask", live_price) or live_price)
