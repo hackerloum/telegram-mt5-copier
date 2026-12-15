@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "remote-ui",
+  "description": "The screens served by the local copier can use the desktop window",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:8765/*", "http://localhost:8765/*"]
+  },
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "notification:default",
+    "updater:default",
+    "process:default"
+  ]
+}

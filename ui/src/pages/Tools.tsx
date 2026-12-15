@@ -22,7 +22,7 @@ export default function Tools() {
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">
             This version: {update?.current || "…"}. Latest on GitHub: {update?.latest || "…"}.
-            Updating keeps your Telegram login, settings, and trade history.
+            Update now replaces the copier and the screens, and keeps your Telegram login, settings, and trade history.
           </p>
           {update?.error && <p className="text-xs text-destructive">{update.error}</p>}
           <div className="flex gap-2">

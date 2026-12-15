@@ -3,13 +3,14 @@ import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from server.ws_manager import ws_manager
 from server.routes import copier, channels, positions, signals, settings, symbols, news, tools, replay, history
 from server.routes.setup import router as setup_router
 from server.routes.auth import router as auth_router
 from server.routes.updates import router as updates_router
-from server.deps import telegram, mt5, executor, database, settings as svc
+from server.deps import telegram, mt5, executor, database, settings as svc, BASE_DIR
 from app.services.notification_service import NotificationService
 
 notifier = NotificationService(svc)
@@ -371,6 +372,21 @@ app.include_router(history.router, prefix="/api")
 app.include_router(setup_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(updates_router, prefix="/api")
+
+
+class _AppScreens(StaticFiles):
+    """Serve the built screens. index.html is not cached, so an update shows up on reload."""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if path in {"", ".", "index.html"} or path.endswith("index.html"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+_ui_dir = BASE_DIR / "ui_dist"
+if _ui_dir.is_dir():
+    app.mount("/ui", _AppScreens(directory=str(_ui_dir), html=True), name="ui")
 
 
 @app.websocket("/ws")

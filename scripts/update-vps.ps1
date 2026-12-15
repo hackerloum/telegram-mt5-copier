@@ -30,7 +30,9 @@ Expand-Archive -Path $zip -DestinationPath $unpack -Force
 $source = Get-ChildItem $unpack -Directory | Select-Object -First 1
 if (-not $source) { throw "Downloaded archive was empty." }
 
-Write-Host "[2/3] Copying program files..." -ForegroundColor Yellow
+Write-Host "[2/3] Copying program files and screens..." -ForegroundColor Yellow
+$oldScreens = Join-Path $desktop "ui_dist"
+if (Test-Path $oldScreens) { Remove-Item -Recurse -Force $oldScreens }
 $copyArgs = @(
     (Join-Path $source.FullName "telegram_mt5_desktop"),
     $desktop,
@@ -60,4 +62,5 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 Write-Host "`n=== Update copied ===" -ForegroundColor Green
 Write-Host "Right-click the copier icon in the system tray, choose Quit, then open the app again."
-Write-Host "Do not run the installer again. Your login and MetaTrader settings are unchanged."
+Write-Host "Your login and MetaTrader settings are unchanged."
+Write-Host "The new screens load after you install TG-MT5 Copier 0.3.0 once. Later updates change the screens from the Update button."

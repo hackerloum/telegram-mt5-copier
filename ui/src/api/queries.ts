@@ -310,6 +310,23 @@ export const useUpdateStatus = () =>
     retry: false,
   });
 
+async function reloadUpdatedScreens() {
+  let sawRestart = false;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      const response = await fetch("http://127.0.0.1:8765/api/updates", { cache: "no-store" });
+      if (response.ok && sawRestart) {
+        window.location.replace("http://127.0.0.1:8765/ui/");
+        return;
+      }
+    } catch {
+      sawRestart = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  window.location.replace("http://127.0.0.1:8765/ui/");
+}
+
 export const useApplyUpdate = () =>
   useMutation({
     mutationFn: () =>
@@ -317,8 +334,10 @@ export const useApplyUpdate = () =>
         .post("/updates/apply", {}, { timeout: 180_000 })
         .then((r) => r.data as { ok: boolean; message: string }),
     onSuccess: (d) => {
-      if (d?.ok) toast.success(d.message ?? "Update installed");
-      else toast.error(d?.message ?? "Update failed");
+      if (d?.ok) {
+        toast.success(d.message ?? "Update installed");
+        void reloadUpdatedScreens();
+      } else toast.error(d?.message ?? "Update failed");
     },
     onError: (e: unknown) => toast.error(errMsg(e)),
   });

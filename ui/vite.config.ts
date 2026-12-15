@@ -7,7 +7,13 @@ import path from "path";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
-export default defineConfig(async () => ({
+export default defineConfig(async ({ command }) => ({
+  // Dev stays at the site root. The installed app serves the built screens at /ui/.
+  base: command === "serve" ? "/" : "/ui/",
+  build: {
+    outDir: "../telegram_mt5_desktop/ui_dist",
+    emptyOutDir: true,
+  },
   plugins: [react(), tailwindcss()],
 
   resolve: {

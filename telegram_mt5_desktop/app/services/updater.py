@@ -61,6 +61,15 @@ def should_keep_local(relative: Path) -> bool:
     return False
 
 
+def reset_installed_screens(incoming: Path, destination: Path) -> None:
+    """Drop the previous screens so the copied look matches this update exactly."""
+    if not (incoming / "ui_dist").is_dir():
+        return
+    current = destination / "ui_dist"
+    if current.exists():
+        shutil.rmtree(current)
+
+
 def copy_update(source: Path, destination: Path) -> None:
     for path in source.rglob("*"):
         relative = path.relative_to(source)
@@ -110,6 +119,7 @@ def apply_update(base_dir: Path) -> dict:
             incoming = root / "telegram_mt5_desktop"
             if not incoming.is_dir():
                 raise RuntimeError("Downloaded update is missing telegram_mt5_desktop.")
+            reset_installed_screens(incoming, base_dir)
             copy_update(incoming, base_dir)
             scripts = root / "scripts"
             if scripts.is_dir():
@@ -123,7 +133,7 @@ def apply_update(base_dir: Path) -> dict:
         )
         return {
             "ok": True,
-            "message": "Update installed. The app will reconnect in a few seconds. Your login and settings were kept.",
+            "message": "Update installed. The window will reload with the new screens. Your login and settings were kept.",
         }
     except Exception as exc:
         with _lock:
