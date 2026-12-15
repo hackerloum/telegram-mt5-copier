@@ -267,7 +267,16 @@ async def _watchdog_loop():
             if mt5.connected and mt5.account_info() is None:
                 mt5.connected = False
             if not mt5.connected:
+                if database.get_setting("alert_mt5_down") != "1":
+                    database.set_setting("alert_mt5_down", "1")
+                    await loop.run_in_executor(None, lambda: notifier.send(
+                        "MT5 disconnected. Open MetaTrader on the VPS and log in. "
+                        "The copier will not place trades until it is back."
+                    ))
                 await loop.run_in_executor(None, mt5.initialize)
+            elif database.get_setting("alert_mt5_down") == "1":
+                database.set_setting("alert_mt5_down", "0")
+                await loop.run_in_executor(None, lambda: notifier.send("MT5 is connected again."))
 
             # Restart Telegram if copier should be running but isn't
             from server.routes.copier import _copier_should_run, _message_callback

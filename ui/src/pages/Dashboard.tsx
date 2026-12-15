@@ -80,6 +80,45 @@ export default function Dashboard() {
         <KpiCard label="Win Rate (30D)" value={month ? `${month.win_rate.toFixed(1)}%` : "—"} sub={month ? `${month.wins}W / ${month.losses}L` : undefined} />
       </div>
 
+      {Array.isArray(status?.channels) && status.channels.length > 0 && (
+        <Card className="bg-card border-border">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold text-foreground">Channels</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-muted-foreground text-xs uppercase">
+                  {["Channel", "Lot", "Listening", "Last signal"].map((heading) => (
+                    <th key={heading} className="px-4 py-2 text-left font-semibold">{heading}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {status.channels.map((channel) => (
+                  <tr key={channel.identifier} className="border-b border-border">
+                    <td className="px-4 py-2">
+                      <div className="font-medium">{channel.display_name || channel.identifier}</div>
+                      <div className="text-[11px] text-muted-foreground">{channel.identifier}</div>
+                      {channel.resolve_error && (
+                        <div className="text-[11px] text-destructive">{channel.resolve_error}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-2">{channel.lot_override ?? "default"}</td>
+                    <td className="px-4 py-2">
+                      {!channel.enabled ? "Off" : channel.resolve_status === "error" ? "Not a member" : channel.resolve_status === "ok" ? "Yes" : "Waiting"}
+                    </td>
+                    <td className="px-4 py-2 text-muted-foreground">
+                      {channel.last_status || "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Chart + account detail */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Card className="lg:col-span-2 bg-card border-border">

@@ -1,8 +1,11 @@
+import json
 import sqlite3
 import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Iterable, Optional
+
+from app.utils.channel_identifier import normalize_channel_identifier
 
 
 class Database:
@@ -92,6 +95,15 @@ class Database:
                     ends_at TEXT NOT NULL,
                     enabled INTEGER NOT NULL DEFAULT 1
                 );
+
+                CREATE TABLE IF NOT EXISTS partial_close_plans (
+                    ticket INTEGER PRIMARY KEY,
+                    direction TEXT NOT NULL,
+                    levels TEXT NOT NULL,
+                    closed TEXT NOT NULL,
+                    initial_lot REAL NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
                 """
             )
             self._ensure_schema_columns(cur)
@@ -131,6 +143,9 @@ class Database:
         self._add_column(cur, "channels", "ai_min_score", "INTEGER")
         self._add_column(cur, "signals", "ai_score", "INTEGER")
         self._add_column(cur, "signals", "ai_reason", "TEXT")
+        self._add_column(cur, "channels", "display_name", "TEXT NOT NULL DEFAULT ''")
+        self._add_column(cur, "channels", "resolve_status", "TEXT NOT NULL DEFAULT ''")
+        self._add_column(cur, "channels", "resolve_error", "TEXT NOT NULL DEFAULT ''")
 
     def _add_column(self, cur: sqlite3.Cursor, table: str, column: str, definition: str) -> None:
         columns = [
@@ -158,14 +173,28 @@ class Database:
             )
             self._conn.commit()
 
-    def add_channel(self, identifier: str) -> None:
+    def add_channel(self, identifier: str) -> str:
+        stored = normalize_channel_identifier(identifier)
         with self._lock:
             self._conn.execute(
                 """
                 INSERT INTO channels(identifier, enabled) VALUES(?, 1)
                 ON CONFLICT(identifier) DO UPDATE SET enabled = 1
                 """,
-                (identifier.strip(),),
+                (stored,),
+            )
+            self._conn.commit()
+        return stored
+
+    def set_channel_resolution(self, identifier: str, display_name: str, status: str, error: str = "") -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE channels
+                SET display_name = ?, resolve_status = ?, resolve_error = ?
+                WHERE identifier = ?
+                """,
+                (display_name, status, error, identifier),
             )
             self._conn.commit()
 
@@ -219,7 +248,7 @@ class Database:
             SELECT id, identifier, enabled, lot_override, max_trades_per_signal,
                    pending_expiry_minutes, tp_mode, lot_mode, execution_mode,
                    reverse_signal, disable_sl, disable_tp, tp_distribution,
-                   ai_min_score
+                   ai_min_score, display_name, resolve_status, resolve_error
             FROM channels
         """
         params: Iterable = ()
@@ -660,3 +689,73 @@ class Database:
             signals = list(self._conn.execute("SELECT * FROM signals ORDER BY id").fetchall())
             trades = list(self._conn.execute("SELECT * FROM trades ORDER BY id").fetchall())
             return signals, trades
+
+    def channel_board(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT c.identifier, c.display_name, c.enabled, c.lot_override,
+                       c.resolve_status, c.resolve_error,
+                       (
+                           SELECT s.status FROM signals s
+                           WHERE s.telegram_channel = c.identifier
+                           ORDER BY s.id DESC LIMIT 1
+                       ) AS last_status,
+                       (
+                           SELECT s.created_at FROM signals s
+                           WHERE s.telegram_channel = c.identifier
+                           ORDER BY s.id DESC LIMIT 1
+                       ) AS last_at
+                FROM channels c
+                ORDER BY c.identifier
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def load_partial_plans(self) -> dict[int, dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ticket, direction, levels, closed, initial_lot FROM partial_close_plans"
+            ).fetchall()
+        plans = {}
+        for row in rows:
+            try:
+                levels = json.loads(row["levels"])
+                closed = json.loads(row["closed"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            plans[int(row["ticket"])] = {
+                "direction": row["direction"],
+                "levels": [float(level) for level in levels],
+                "closed": {int(index) for index in closed},
+                "initial_lot": float(row["initial_lot"] or 0),
+            }
+        return plans
+
+    def save_partial_plan(self, ticket: int, plan: dict) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO partial_close_plans(ticket, direction, levels, closed, initial_lot, updated_at)
+                VALUES(?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(ticket) DO UPDATE SET
+                    direction = excluded.direction,
+                    levels = excluded.levels,
+                    closed = excluded.closed,
+                    initial_lot = excluded.initial_lot,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    int(ticket),
+                    plan["direction"],
+                    json.dumps(list(plan["levels"])),
+                    json.dumps(sorted(int(index) for index in plan["closed"])),
+                    float(plan.get("initial_lot") or 0),
+                ),
+            )
+            self._conn.commit()
+
+    def delete_partial_plan(self, ticket: int) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM partial_close_plans WHERE ticket = ?", (int(ticket),))
+            self._conn.commit()

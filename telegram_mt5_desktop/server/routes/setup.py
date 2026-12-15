@@ -66,5 +66,13 @@ def save_setup(body: SetupPayload):
         data["MT5_PATH"] = body.mt5_path.strip()
     _write_env(data)
     from dotenv import load_dotenv
+    from server.deps import mt5, settings, telegram
     load_dotenv(ENV_PATH, override=True)
+    telegram.apply_credentials(
+        settings.telegram_api_id(),
+        settings.telegram_api_hash(),
+        settings.telegram_session_name(),
+    )
+    if body.mt5_path.strip():
+        mt5.terminal_path = body.mt5_path.strip()
     return {"ok": True}

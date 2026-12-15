@@ -38,6 +38,8 @@ def get_status():
         "account": account,
         "open_positions": open_count,
         "todays_trades": database.todays_executed_trades_count(),
+        "channels": database.channel_board(),
+        "telegram_status": telegram.startup_message,
     }
 
 

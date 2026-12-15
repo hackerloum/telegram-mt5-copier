@@ -46,7 +46,7 @@ export default function Tools() {
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            Generate a Windows startup script so the copier launches automatically on VPS reboot.
+            After Windows logs in, start MetaTrader 5 and then this app. Leave the VPS signed in. Disconnect Remote Desktop instead of signing out.
           </p>
           <Button
             size="sm"

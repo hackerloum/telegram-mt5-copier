@@ -1,5 +1,7 @@
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
+
+from app.services.news_calendar import currencies_for_symbol, high_impact_events
 
 
 @dataclass
@@ -38,6 +40,7 @@ class RiskManager:
             news_reason = self._news_blackout_reason(
                 risk["news_pause_minutes_before"],
                 risk["news_pause_minutes_after"],
+                signal.symbol,
             )
             if news_reason:
                 return ValidationResult(False, news_reason, lot)
@@ -71,25 +74,30 @@ class RiskManager:
                     lot,
                 )
         if risk["daily_loss_limit"] > 0:
-            pnl = self.database.todays_local_pnl()
+            pnl = self._today_pnl()
             if pnl <= -abs(risk["daily_loss_limit"]):
-                return ValidationResult(False, "Daily loss limit reached", lot)
+                reason = "Daily loss limit reached"
+                self._alert_once_today(
+                    "alert_daily_loss",
+                    f"Daily loss limit reached ({pnl:.2f}). No new trades until tomorrow.",
+                )
+                return ValidationResult(False, reason, lot)
         # Drawdown auto-pause: stop taking new signals for the rest of the day
         # once today's realised loss exceeds N% of the account balance.
         if risk.get("drawdown_pause_percent", 0.0) > 0:
             info = self.mt5.account_info()
             balance = float(info.get("balance", 0.0) or 0.0) if info else 0.0
             if balance > 0:
-                pnl = self.database.todays_local_pnl()
+                pnl = self._today_pnl()
                 limit = balance * risk["drawdown_pause_percent"] / 100.0
                 if pnl <= -limit:
-                    return ValidationResult(
-                        False,
+                    reason = (
                         f"Drawdown pause: today's loss {pnl:.2f} exceeds "
-                        f"{risk['drawdown_pause_percent']:g}% of balance ({balance:.2f}) — "
-                        "no new trades until tomorrow",
-                        lot,
+                        f"{risk['drawdown_pause_percent']:g}% of balance ({balance:.2f}). "
+                        "No new trades until tomorrow."
                     )
+                    self._alert_once_today("alert_drawdown", reason)
+                    return ValidationResult(False, reason, lot)
         if risk["demo_mode"] and not self.mt5.is_demo_account():
             return ValidationResult(
                 False,
@@ -186,7 +194,27 @@ class RiskManager:
             return start <= now <= end
         return now >= start or now <= end
 
-    def _news_blackout_reason(self, before_minutes: int, after_minutes: int) -> str | None:
+    def _today_pnl(self) -> float:
+        local = self.database.todays_local_pnl()
+        try:
+            broker = self.mt5.today_realized_pnl()
+        except Exception:
+            broker = None
+        if broker is None:
+            return local
+        return min(local, broker)
+
+    def _alert_once_today(self, key: str, message: str) -> None:
+        today = date.today().isoformat()
+        if self.database.get_setting(key) == today:
+            return
+        self.database.set_setting(key, today)
+        from app.services.notification_service import NotificationService
+        NotificationService(self.settings).send(message)
+
+    def _news_blackout_reason(
+        self, before_minutes: int, after_minutes: int, symbol: str = ""
+    ) -> str | None:
         now = datetime.now()
         for row in self.database.list_news_windows(enabled_only=True):
             try:
@@ -200,4 +228,12 @@ class RiskManager:
             window_end = ends_at + timedelta(minutes=after_minutes)
             if window_start <= now <= window_end:
                 return f"News filter active: {row['title']}"
+        try:
+            for title, moment in high_impact_events(currencies_for_symbol(symbol)):
+                window_start = moment - timedelta(minutes=before_minutes)
+                window_end = moment + timedelta(minutes=after_minutes)
+                if window_start <= now <= window_end:
+                    return f"News filter active: {title}"
+        except Exception:
+            return None
         return None

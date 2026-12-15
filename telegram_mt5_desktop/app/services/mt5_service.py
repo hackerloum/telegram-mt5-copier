@@ -7,6 +7,19 @@ except ImportError:  # pragma: no cover - depends on local Windows install
     mt5 = None
 
 
+def choose_order_filling(filling_mode: int) -> int:
+    """Pick an MT5 order filling type from a symbol's filling_mode bitmask.
+
+    Symbol bits: FOK=1, IOC=2. Order constants: FOK=0, IOC=1, RETURN=2.
+    IOC is preferred. RETURN is the fallback brokers accept when neither bit is set.
+    """
+    if filling_mode & 2:
+        return 1
+    if filling_mode & 1:
+        return 0
+    return 2
+
+
 class MT5Service:
     SUCCESS_RETCODE = 10009
 
@@ -111,7 +124,7 @@ class MT5Service:
             "magic": 20260529,
             "comment": "Telegram MT5 Copier close",
             "type_time": mt5.ORDER_TIME_GTC,
-            "type_filling": mt5.ORDER_FILLING_IOC,
+            "type_filling": self._filling_for(symbol),
         }
         result = mt5.order_send(request)
         if result is None:
@@ -218,7 +231,7 @@ class MT5Service:
             "magic": 20260529,
             "comment": "Telegram MT5 Copier",
             "type_time": mt5.ORDER_TIME_GTC,
-            "type_filling": mt5.ORDER_FILLING_IOC,
+            "type_filling": self._filling_for(symbol),
         }
         result = mt5.order_send(request)
         if result is None:
@@ -229,3 +242,34 @@ class MT5Service:
                 "comment": str(mt5.last_error()),
             }
         return result._asdict()
+
+    def _filling_for(self, symbol: str) -> int:
+        if mt5 is None:
+            return 1
+        info = mt5.symbol_info(symbol)
+        if info is None:
+            return mt5.ORDER_FILLING_RETURN
+        return choose_order_filling(int(getattr(info, "filling_mode", 0) or 0))
+
+    def today_realized_pnl(self) -> float | None:
+        """Realised profit, swap, and commission booked in MetaTrader today."""
+        if mt5 is None or not self.connected:
+            return None
+        start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        deals = mt5.history_deals_get(start, datetime.now())
+        if deals is None:
+            return None
+        skip = {
+            int(getattr(mt5, "DEAL_TYPE_BALANCE", 2)),
+            int(getattr(mt5, "DEAL_TYPE_CREDIT", 3)),
+        }
+        total = 0.0
+        for deal in deals:
+            if int(getattr(deal, "type", 0) or 0) in skip:
+                continue
+            if not int(getattr(deal, "position_id", 0) or 0):
+                continue
+            total += float(getattr(deal, "profit", 0.0) or 0.0)
+            total += float(getattr(deal, "swap", 0.0) or 0.0)
+            total += float(getattr(deal, "commission", 0.0) or 0.0)
+        return total

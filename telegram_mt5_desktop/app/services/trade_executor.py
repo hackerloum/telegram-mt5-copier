@@ -44,8 +44,18 @@ class TradeExecutor:
         self.mt5 = mt5_service
         self.database = database
         self._pending_entry_signals: dict[tuple[str | None, int | None], PendingSignal] = {}
-        self._partial_close_plans: dict[int, dict] = {}
+        self._partial_close_plans: dict[int, dict] = database.load_partial_plans()
         self._lock = threading.Lock()
+
+    def _remember_partial(self, ticket: int, plan: dict) -> None:
+        with self._lock:
+            self._partial_close_plans[ticket] = plan
+        self.database.save_partial_plan(ticket, plan)
+
+    def _forget_partial(self, ticket: int) -> None:
+        with self._lock:
+            self._partial_close_plans.pop(ticket, None)
+        self.database.delete_partial_plan(ticket)
 
     def handle_message(self, raw_text: str, channel: str | None, message_id: int | None):
         # Cancel instruction: if this channel has a pending (unfilled) entry and
@@ -489,13 +499,12 @@ class TradeExecutor:
                 }
             )
             if execution_mode == "partial_close" and success and ticket and len(original_tp_levels) > 1:
-                with self._lock:
-                    self._partial_close_plans[int(ticket)] = {
-                        "direction": signal.direction,
-                        "levels": original_tp_levels,
-                        "closed": set(),
-                        "initial_lot": lot,
-                    }
+                self._remember_partial(int(ticket), {
+                    "direction": signal.direction,
+                    "levels": original_tp_levels,
+                    "closed": set(),
+                    "initial_lot": lot,
+                })
             self.database.log_trade(
                 signal_id,
                 signal.symbol,
@@ -815,8 +824,7 @@ class TradeExecutor:
         for ticket, plan in plans.items():
             position = positions.get(ticket)
             if not position:
-                with self._lock:
-                    self._partial_close_plans.pop(ticket, None)
+                self._forget_partial(ticket)
                 continue
             current = float(position.get("price_current", 0.0))
             volume = float(position.get("volume", 0.0))
@@ -824,8 +832,7 @@ class TradeExecutor:
                 level for index, level in enumerate(plan["levels"]) if index not in plan["closed"]
             ]
             if not remaining_levels:
-                with self._lock:
-                    self._partial_close_plans.pop(ticket, None)
+                self._forget_partial(ticket)
                 continue
 
             for index, level in enumerate(plan["levels"]):
@@ -854,9 +861,8 @@ class TradeExecutor:
                         TradeResult(False, f"Partial close failed ticket {ticket}: {result.get('comment')}")
                     )
                 break
-            with self._lock:
-                if len(plan["closed"]) >= len(plan["levels"]):
-                    self._partial_close_plans.pop(ticket, None)
-                else:
-                    self._partial_close_plans[ticket] = plan
+            if len(plan["closed"]) >= len(plan["levels"]):
+                self._forget_partial(ticket)
+            else:
+                self._remember_partial(ticket, plan)
         return results
