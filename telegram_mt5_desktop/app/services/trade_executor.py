@@ -1,8 +1,19 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import logging
 import threading
 
 from app.models.trade_result import TradeResult
+from app.services.order_safety import (
+    APP_MAGIC,
+    adjust_sltp,
+    is_app_magic,
+    min_stop_distance,
+    normalize_volume,
+    prices_close,
+)
+
+logger = logging.getLogger("telegram_mt5_copier.executor")
 
 
 @dataclass
@@ -75,6 +86,17 @@ class TradeExecutor:
                 )
             # Nothing pending — fall through to normal handling (likely chatter)
 
+        # Edits reuse the original message id. Handle them before the keyword
+        # filter, which would drop an edit that also says "hit tp" or "closed".
+        if self.database.is_duplicate_signal(channel, message_id):
+            revived = self._revive_pending_entry(raw_text, channel, message_id)
+            if revived:
+                return revived
+            edited = self._apply_signal_edit(raw_text, channel, message_id)
+            if edited:
+                return edited
+            return TradeResult(False, "Duplicate Telegram message ignored")
+
         ai_enabled = self.risk.settings.get_bool("ai_enabled", False)
         # When AI is enabled, let the AI judge validity instead of the dumb
         # BUY/SELL keyword pre-filter (so messy signals like "Gold long 2340"
@@ -94,12 +116,6 @@ class TradeExecutor:
                 "failed",
             )
             return TradeResult(False, confidence_reason, raw_result=f"signal_id={signal_id}")
-
-        if self.database.is_duplicate_signal(channel, message_id):
-            revived = self._revive_pending_entry(raw_text, channel, message_id)
-            if revived:
-                return revived
-            return TradeResult(False, "Duplicate Telegram message ignored")
 
         if self.database.is_duplicate_text_recent(raw_text):
             signal_id = self.database.log_signal(
@@ -226,6 +242,91 @@ class TradeExecutor:
         self._apply_symbol_mapping(signal)
         self.database.update_signal_raw_parse(int(existing["id"]), raw_text, signal.summary())
         return self._validate_and_execute(int(existing["id"]), signal)
+
+    def _apply_signal_edit(
+        self, raw_text: str, channel: str | None, message_id: int | None
+    ) -> TradeResult | None:
+        """Apply an edited message's SL/TP to this copier's still-open trades.
+
+        Returns None when the message is not an edit of an executed signal, so
+        the caller can keep treating it as a duplicate.
+        """
+        existing = self.database.get_signal_by_message(channel, message_id)
+        if not existing or existing["status"] not in {"success", "partial_success"}:
+            return None
+        try:
+            signal = self.parser.parse(raw_text, channel, message_id)
+        except ValueError as exc:
+            logger.info(
+                "Edited message %s/%s is not a signal (%s); open trades left unchanged",
+                channel,
+                message_id,
+                exc,
+            )
+            return None
+        self._apply_symbol_mapping(signal)
+        trades = list(self.database.trades_for_signal(int(existing["id"])))
+        if not any(row["status"] == "success" and row["order_ticket"] for row in trades):
+            return None
+        positions = {
+            int(position["ticket"]): position for position in self.mt5.app_positions()
+        }
+        new_tps = list(signal.tp_levels or [signal.tp])
+        changes: list[str] = []
+        direction_mismatch = False
+        # Index matches the order the TPs were sent, including failed slots,
+        # so TP2 stays TP2 when TP1 never opened.
+        for index, trade in enumerate(trades):
+            if trade["status"] != "success" or not trade["order_ticket"]:
+                continue
+            position = positions.get(int(trade["order_ticket"]))
+            if not position:
+                continue
+            is_buy = int(position.get("type") or 0) == 0
+            if (signal.direction == "BUY") != is_buy:
+                direction_mismatch = True
+                continue
+            new_tp = float(new_tps[index]) if index < len(new_tps) else float(position.get("tp") or 0)
+            new_sl = float(signal.sl)
+            old_sl = float(position.get("sl") or 0)
+            old_tp = float(position.get("tp") or 0)
+            if prices_close(new_sl, old_sl) and prices_close(new_tp, old_tp):
+                continue
+            result = self.mt5.modify_position_sltp(int(trade["order_ticket"]), new_sl, new_tp)
+            retcode = result.get("retcode")
+            applied_sl = float(result.get("applied_sl", new_sl) or new_sl)
+            applied_tp = float(result.get("applied_tp", new_tp) or new_tp)
+            ok = retcode == self.mt5.SUCCESS_RETCODE or retcode == 10025
+            if ok:
+                self.database.update_trade_stops(int(trade["order_ticket"]), applied_sl, applied_tp)
+            note = result.get("stops_note")
+            detail = (
+                f"ticket {trade['order_ticket']} SL {old_sl:g}->{applied_sl:g} "
+                f"TP {old_tp:g}->{applied_tp:g} retcode={retcode}"
+            )
+            if note:
+                detail = f"{detail} ({note})"
+            if not ok:
+                detail = f"{detail} {result.get('comment') or ''}".strip()
+            changes.append(detail)
+            logger.info("Edited signal %s: %s", existing["id"], detail)
+        if not changes:
+            if direction_mismatch:
+                message = (
+                    f"Edited signal {existing['id']} direction does not match the open "
+                    "position; SL/TP left unchanged"
+                )
+                self.database.note_signal(int(existing["id"]), message)
+                self.database.log_error("signal_edit", message)
+                logger.info(message)
+                return TradeResult(False, message)
+            return None
+        summary = "Edited signal SL/TP: " + "; ".join(changes)
+        self.database.note_signal(int(existing["id"]), summary)
+        any_ok = any("retcode=10009" in item or "retcode=10025" in item for item in changes)
+        if not any_ok:
+            self.database.log_error("signal_edit", summary)
+        return TradeResult(any_ok, summary)
 
     def process_pending_entries(self) -> list[TradeResult]:
         results = []
@@ -382,15 +483,40 @@ class TradeExecutor:
                 signal.tp_levels = sorted(set(reachable)) if signal.direction == "BUY" else sorted(set(reachable), reverse=True)
                 signal.tp = signal.tp_levels[0]
 
+        # Widen stops that are inside the broker stop/freeze level BEFORE
+        # sizing, so a risk-% lot is based on the stop that will actually be sent.
+        tp_levels, stop_note = self._widen_stops_to_broker_rules(signal, live_price, tp_levels)
+
         # Risk-% position sizing: when risk_percent > 0 the lot is computed so
         # the WHOLE signal (all orders together) risks exactly that % of the
         # account balance if the SL is hit. Overrides fixed lots; falls back to
         # the fixed plan when balance/symbol data is unavailable.
-        risk_plan = self._risk_percent_lot_plan(
+        risk_plan, risk_skip = self._risk_percent_lot_plan(
             signal, live_price, len(tp_levels), risk_settings
         )
+        if risk_skip:
+            self.database.update_signal_result(
+                signal_id, live_price, risk_skip, None, None, risk_skip, "failed"
+            )
+            self.database.log_error("risk_sizing", risk_skip)
+            logger.info("Risk sizing skipped signal %s: %s", signal_id, risk_skip)
+            return TradeResult(False, risk_skip, price=live_price)
+        risk_sized = risk_plan is not None
         if risk_plan:
             lot_plan = risk_plan
+
+        snapped_lots, snap_skip = self._snap_lot_plan(
+            signal.symbol, lot_plan, allow_raise_to_min=not risk_sized
+        )
+        if snap_skip:
+            self.database.update_signal_result(
+                signal_id, live_price, snap_skip, None, None, snap_skip, "failed"
+            )
+            self.database.log_error("volume", snap_skip)
+            logger.info("Volume snap skipped signal %s: %s", signal_id, snap_skip)
+            return TradeResult(False, snap_skip, price=live_price)
+        if snapped_lots is not None:
+            lot_plan = snapped_lots
 
         validation = self.risk.validate(
             signal,
@@ -398,7 +524,10 @@ class TradeExecutor:
             order_count=len(tp_levels),
             lot=max(lot_plan) if lot_plan else None,
             tick=tick,
+            lots=lot_plan,
         )
+        if validation.ok and stop_note:
+            validation.reason = f"{validation.reason}; {stop_note}"
         if validation.ok and prune_note:
             validation.reason = f"{validation.reason}; {prune_note}"
         if not validation.ok:
@@ -747,53 +876,162 @@ class TradeExecutor:
 
     def _risk_percent_lot_plan(
         self, signal, live_price: float, order_count: int, risk_settings: dict
-    ) -> list[float] | None:
-        """Compute per-order lots so the whole signal risks risk_percent% of
-        the account balance at the SL. Returns None when disabled or when any
-        required data (balance, SL, symbol tick value) is missing — caller
-        keeps the fixed-lot plan."""
+    ) -> tuple[list[float] | None, str | None]:
+        """Per-order lots so the whole signal risks risk_percent% at the SL.
+
+        Returns (None, None) when percent sizing is off or the data needed to
+        size is missing — the caller keeps the fixed-lot plan.
+        Returns (None, reason) when the broker minimum would risk more than
+        requested. That signal is skipped; it is not raised to volume_min.
+        """
         try:
             pct = float(risk_settings.get("risk_percent", 0.0) or 0.0)
             if pct <= 0 or order_count <= 0:
-                return None
+                return None, None
             sl = float(signal.sl or 0.0)
             if sl <= 0 or live_price <= 0:
-                return None
+                return None, None
             sl_distance = abs(live_price - sl)
             if sl_distance <= 0:
-                return None
+                return None, None
 
             info = self.mt5.account_info()
             balance = float(info.get("balance", 0.0) or 0.0) if info else 0.0
             if balance <= 0:
-                return None
+                return None, None
 
             sym = self.mt5.symbol_info(signal.symbol)
             if not sym:
-                return None
+                return None, None
             tick_value = float(sym.get("trade_tick_value", 0.0) or 0.0)
             tick_size = float(sym.get("trade_tick_size", 0.0) or 0.0)
             if tick_value <= 0 or tick_size <= 0:
-                return None
-            # $ P/L per 1.0 lot per 1.0 unit of price movement
+                return None, None
             value_per_unit = tick_value / tick_size
 
             volume_step = float(sym.get("volume_step", 0.01) or 0.01)
             volume_min = float(sym.get("volume_min", 0.01) or 0.01)
+            volume_max = float(sym.get("volume_max", 0.0) or 0.0)
             max_lot = float(risk_settings.get("max_lot", 0.10) or 0.10)
+            cap = min(volume_max, max_lot) if volume_max > 0 else max_lot
 
             risk_amount = balance * pct / 100.0
             per_order_risk = risk_amount / order_count
             raw_lot = per_order_risk / (sl_distance * value_per_unit)
-            # Snap DOWN to the volume step so we never risk more than asked.
-            stepped = max(int(raw_lot / volume_step) * volume_step, volume_min)
-            lot = round(min(stepped, max_lot), 2)
-            if lot <= 0:
-                return None
-            return [lot for _ in range(order_count)]
+            lot, reason = normalize_volume(
+                raw_lot,
+                volume_min,
+                cap,
+                volume_step,
+                allow_raise_to_min=False,
+            )
+            if lot is None:
+                minimum, min_reason = normalize_volume(
+                    volume_min,
+                    volume_min,
+                    cap,
+                    volume_step,
+                    allow_raise_to_min=True,
+                )
+                if minimum is None:
+                    return None, (
+                        f"Skipped signal: minimum lot {volume_min:g} does not fit "
+                        f"volume limits (max {cap:g}, step {volume_step:g}). {min_reason}"
+                    )
+                min_cost = minimum * sl_distance * value_per_unit
+                return None, (
+                    f"Skipped signal: minimum lot {minimum:g} would risk {min_cost:.2f} "
+                    f"per order, above the {pct:g}% budget of {per_order_risk:.2f}"
+                )
+            actual = lot * sl_distance * value_per_unit
+            if actual > per_order_risk + max(0.01, per_order_risk * 1e-6):
+                return None, (
+                    f"Skipped signal: snapped lot {lot:g} would risk {actual:.2f}, "
+                    f"above the {pct:g}% budget of {per_order_risk:.2f}"
+                )
+            return [lot for _ in range(order_count)], None
         except Exception as exc:
             self.database.log_error("risk_sizing", str(exc))
-            return None
+            return None, None
+
+    def _widen_stops_to_broker_rules(
+        self, signal, live_price: float, tp_levels: list[float]
+    ) -> tuple[list[float], str | None]:
+        info = self.mt5.symbol_info(signal.symbol)
+        if not info or live_price <= 0:
+            return tp_levels, None
+        distance = min_stop_distance(
+            float(info.get("point") or 0),
+            info.get("trade_stops_level"),
+            info.get("trade_freeze_level"),
+        )
+        if distance <= 0:
+            return tp_levels, None
+        is_buy = signal.direction == "BUY"
+        digits = int(info.get("digits") or 0)
+        point = float(info.get("point") or 0)
+        new_sl, _unused, sl_notes = adjust_sltp(
+            is_buy=is_buy,
+            price=live_price,
+            sl=float(signal.sl or 0),
+            tp=0,
+            min_distance=distance,
+            digits=digits,
+            point=point,
+        )
+        new_levels: list[float] = []
+        tp_notes: list[str] = []
+        for level in tp_levels:
+            _sl, new_tp, notes = adjust_sltp(
+                is_buy=is_buy,
+                price=live_price,
+                sl=0,
+                tp=float(level),
+                min_distance=distance,
+                digits=digits,
+                point=point,
+            )
+            new_levels.append(new_tp if new_tp else float(level))
+            tp_notes.extend(notes)
+        notes = sl_notes + tp_notes
+        if not notes:
+            return tp_levels, None
+        signal.sl = new_sl
+        signal.tp_levels = list(new_levels)
+        if new_levels:
+            signal.tp = new_levels[0]
+        summary = "; ".join(notes)
+        logger.info("Broker stop level widened %s: %s", signal.symbol, summary)
+        return new_levels, summary
+
+    def _snap_lot_plan(
+        self,
+        symbol: str,
+        lots: list[float],
+        *,
+        allow_raise_to_min: bool,
+    ) -> tuple[list[float] | None, str | None]:
+        """Snap every lot onto the symbol's volume step. None info keeps the plan."""
+        info = self.mt5.symbol_info(symbol)
+        if not info:
+            return list(lots), None
+        vmin = float(info.get("volume_min") or 0)
+        vmax = float(info.get("volume_max") or 0)
+        step = float(info.get("volume_step") or 0)
+        snapped: list[float] = []
+        notes: list[str] = []
+        for lot in lots:
+            normalized, reason = normalize_volume(
+                lot, vmin, vmax, step, allow_raise_to_min=allow_raise_to_min
+            )
+            if normalized is None:
+                return None, reason or f"Lot {lot:g} cannot be snapped for {symbol}"
+            if abs(normalized - float(lot)) > 1e-9:
+                notes.append(f"{float(lot):g}->{normalized:g}")
+            snapped.append(normalized)
+        if notes:
+            logger.info("Snapped lots for %s: %s", symbol, ", ".join(notes))
+        return snapped, None
 
     def _lot_plan(self, profile, order_count: int) -> list[float]:
         risk = self.risk.settings.all_risk_settings()
@@ -825,6 +1063,14 @@ class TradeExecutor:
             position = positions.get(ticket)
             if not position:
                 self._forget_partial(ticket)
+                continue
+            if not is_app_magic(position.get("magic")):
+                logger.info(
+                    "Partial close skipped ticket %s magic %s (copier magic is %s)",
+                    ticket,
+                    position.get("magic"),
+                    APP_MAGIC,
+                )
                 continue
             current = float(position.get("price_current", 0.0))
             volume = float(position.get("volume", 0.0))

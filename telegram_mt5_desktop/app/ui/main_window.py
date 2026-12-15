@@ -522,7 +522,7 @@ class MainWindow(QMainWindow):
         partial_results = self.executor.process_partial_closes(self.mt5)
         if partial_results:
             self._notify(partial_results[-1].message)
-        for position in self.mt5.open_positions():
+        for position in self.mt5.app_positions():
             ticket = int(position.get("ticket", 0))
             symbol = position.get("symbol", "")
             open_price = float(position.get("price_open", 0.0))

@@ -585,6 +585,50 @@ class Database:
                 ).fetchall()
             )
 
+    def trades_for_signal(self, signal_id: int) -> list[sqlite3.Row]:
+        with self._lock:
+            return list(
+                self._conn.execute(
+                    "SELECT * FROM trades WHERE signal_id = ? ORDER BY id",
+                    (int(signal_id),),
+                ).fetchall()
+            )
+
+    def trades_opened_on(self, day: date) -> list[sqlite3.Row]:
+        with self._lock:
+            return list(
+                self._conn.execute(
+                    """
+                    SELECT symbol, lot, entry, sl, order_ticket, status
+                    FROM trades
+                    WHERE DATE(created_at) = ? AND status = 'success'
+                    """,
+                    (day.isoformat(),),
+                ).fetchall()
+            )
+
+    def update_trade_stops(self, ticket: int, sl: float, tp: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE trades SET sl = ?, tp = ? WHERE order_ticket = ?",
+                (sl, tp, int(ticket)),
+            )
+            self._conn.commit()
+
+    def note_signal(self, signal_id: int, note: str) -> None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT validation_result FROM signals WHERE id = ?",
+                (int(signal_id),),
+            ).fetchone()
+            current = (row["validation_result"] if row else "") or ""
+            updated = f"{current} | {note}" if current else note
+            self._conn.execute(
+                "UPDATE signals SET validation_result = ? WHERE id = ?",
+                (updated, int(signal_id)),
+            )
+            self._conn.commit()
+
     def update_trade_profit(self, ticket: int, profit: float) -> None:
         with self._lock:
             self._conn.execute(

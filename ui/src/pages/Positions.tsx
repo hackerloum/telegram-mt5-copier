@@ -15,7 +15,11 @@ type Position = {
   sl: number;
   tp: number;
   profit: number;
+  magic?: number;
 };
+
+// Same magic the copier stamps on its orders. Close / breakeven stay on these.
+const COPIER_MAGIC = 20260529;
 
 export default function Positions() {
   const { data: positions = [] } = usePositions();
@@ -25,6 +29,9 @@ export default function Positions() {
   const [selected, setSelected] = useState<number | null>(null);
 
   const positionList = positions as Position[];
+  const copierCount = positionList.filter(pos => Number(pos.magic) === COPIER_MAGIC).length;
+  const selectedPosition = positionList.find(pos => pos.ticket === selected) ?? null;
+  const selectedIsCopier = selectedPosition !== null && Number(selectedPosition.magic) === COPIER_MAGIC;
 
   return (
     <div className="space-y-4">
@@ -33,7 +40,7 @@ export default function Positions() {
         <Button
           variant="outline"
           size="sm"
-          disabled={selected === null || breakeven.isPending}
+          disabled={!selectedIsCopier || breakeven.isPending}
           onClick={() => { if (selected !== null) breakeven.mutate(selected); }}
         >
           <ChevronsDown size={13} className="mr-1.5" /> Breakeven
@@ -42,7 +49,7 @@ export default function Positions() {
           variant="outline"
           size="sm"
           className="border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground"
-          disabled={selected === null || closeOne.isPending}
+          disabled={!selectedIsCopier || closeOne.isPending}
           onClick={() => { if (selected !== null) closeOne.mutate(selected); }}
         >
           <X size={13} className="mr-1.5" /> Close Selected
@@ -50,10 +57,10 @@ export default function Positions() {
         <Button
           variant="destructive"
           size="sm"
-          disabled={positionList.length === 0 || closeAll.isPending}
+          disabled={copierCount === 0 || closeAll.isPending}
           onClick={() => closeAll.mutate()}
         >
-          Close All ({positionList.length})
+          Close copier ({copierCount})
         </Button>
       </div>
 
