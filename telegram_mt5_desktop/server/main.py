@@ -12,6 +12,7 @@ from server.routes.auth import router as auth_router
 from server.routes.updates import router as updates_router
 from server.deps import telegram, mt5, executor, database, settings as svc, BASE_DIR
 from app.services.notification_service import NotificationService
+from app.services.order_safety import is_app_magic
 
 notifier = NotificationService(svc)
 
@@ -73,6 +74,8 @@ def _protect_after_first_tp(open_positions: list) -> None:
         if not (0 < len(open_in_group) < len(tickets)):
             continue
         for p in open_in_group:
+            if not is_app_magic(p.get("magic")):
+                continue
             ticket = int(p.get("ticket", 0))
             entry = float(p.get("price_open", 0.0))
             current = float(p.get("price_current", 0.0))
@@ -104,7 +107,7 @@ async def _automation_loop():
 
             # Breakeven + trailing stop
             risk = svc.all_risk_settings()
-            open_positions = await loop.run_in_executor(None, mt5.open_positions)
+            open_positions = await loop.run_in_executor(None, mt5.app_positions)
 
             for position in open_positions:
                 ticket = int(position.get("ticket", 0))
@@ -163,7 +166,7 @@ async def _automation_loop():
             # can no longer turn into losses.
             if risk.get("breakeven_after_tp1", True):
                 await loop.run_in_executor(
-                    None, lambda: _protect_after_first_tp(mt5.open_positions())
+                    None, lambda: _protect_after_first_tp(mt5.app_positions())
                 )
         except Exception as exc:
             database.log_error("automation_loop", str(exc))

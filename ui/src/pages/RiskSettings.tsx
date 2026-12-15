@@ -78,6 +78,8 @@ export default function RiskSettings() {
         <Field label="Default lot" k="default_lot" type="number" />
         <Field label="Max lot" k="max_lot" type="number" />
         <Field label="Risk % per signal (0 = fixed lot)" k="risk_percent" type="number" />
+        <Field label="Max risk per day ($, 0 = off)" k="max_daily_risk" type="number" />
+        <Field label="Max lots per symbol (0 = off)" k="max_symbol_lots" type="number" />
         <Field label="Max open trades" k="max_open_trades" type="number" />
         <Field label="Daily loss limit ($)" k="daily_loss_limit" type="number" />
         <Field label="Drawdown pause (% of balance, 0 = off)" k="drawdown_pause_percent" type="number" />

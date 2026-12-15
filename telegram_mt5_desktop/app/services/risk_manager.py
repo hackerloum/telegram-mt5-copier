@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from app.services.news_calendar import currencies_for_symbol, high_impact_events
+from app.services.order_safety import money_risk
 
 
 @dataclass
@@ -25,6 +26,7 @@ class RiskManager:
         order_count: int = 1,
         lot: float | None = None,
         tick: dict | None = None,
+        lots: list[float] | None = None,
     ) -> ValidationResult:
         risk = self.settings.all_risk_settings()
         lot = risk["default_lot"] if lot is None else lot
@@ -98,6 +100,13 @@ class RiskManager:
                     )
                     self._alert_once_today("alert_drawdown", reason)
                     return ValidationResult(False, reason, lot)
+        sized_lots = list(lots) if lots else [lot]
+        exposure_reason = self._symbol_exposure_block(signal, sized_lots, risk)
+        if exposure_reason:
+            return ValidationResult(False, exposure_reason, lot)
+        daily_risk_reason = self._daily_risk_block(signal, live_price, sized_lots, risk)
+        if daily_risk_reason:
+            return ValidationResult(False, daily_risk_reason, lot)
         if risk["demo_mode"] and not self.mt5.is_demo_account():
             return ValidationResult(
                 False,
@@ -195,14 +204,86 @@ class RiskManager:
         return now >= start or now <= end
 
     def _today_pnl(self) -> float:
-        local = self.database.todays_local_pnl()
+        """Live copier P/L: today's magic-filtered deals plus open floating profit.
+
+        The local database is only a fallback when MetaTrader cannot be read.
+        Mixing it with min() made a lagged or unmatched history row block or
+        release the gate for the wrong reason.
+        """
         try:
-            broker = self.mt5.today_realized_pnl()
+            live = self.mt5.live_app_pnl()
         except Exception:
-            broker = None
-        if broker is None:
-            return local
-        return min(local, broker)
+            live = None
+        if live is None:
+            return self.database.todays_local_pnl()
+        return live
+
+    def _symbol_exposure_block(self, signal, lots: list[float], risk: dict) -> str | None:
+        cap = float(risk.get("max_symbol_lots") or 0.0)
+        if cap <= 0:
+            return None
+        open_lots = 0.0
+        for position in self.mt5.app_positions():
+            if position.get("symbol") == signal.symbol:
+                open_lots += float(position.get("volume") or 0.0)
+        adding = sum(float(item) for item in lots)
+        if open_lots + adding > cap + 1e-9:
+            return (
+                f"Max lots for {signal.symbol} would be exceeded: "
+                f"{open_lots:g} open + {adding:g} new > {cap:g}"
+            )
+        return None
+
+    def _daily_risk_block(self, signal, live_price: float, lots: list[float], risk: dict) -> str | None:
+        cap = float(risk.get("max_daily_risk") or 0.0)
+        if cap <= 0:
+            return None
+        cache: dict[str, tuple[float, float] | None] = {}
+
+        def priced(symbol: str, entry: float, sl: float, lot: float) -> float | None:
+            if symbol not in cache:
+                info = self.mt5.symbol_info(symbol)
+                if not info:
+                    cache[symbol] = None
+                else:
+                    cache[symbol] = (
+                        float(info.get("trade_tick_value") or 0.0),
+                        float(info.get("trade_tick_size") or 0.0),
+                    )
+            spec = cache[symbol]
+            if spec is None:
+                return None
+            return money_risk(entry, sl, lot, spec[0], spec[1])
+
+        new_risk = 0.0
+        for lot in lots:
+            part = priced(signal.symbol, live_price, float(signal.sl or 0.0), float(lot))
+            if part is None:
+                return (
+                    "Max daily risk is on, but this signal's stop risk could not be "
+                    f"priced for {signal.symbol}"
+                )
+            new_risk += part
+        used = 0.0
+        for trade in self.database.trades_opened_on(date.today()):
+            part = priced(
+                trade["symbol"],
+                float(trade["entry"] or 0.0),
+                float(trade["sl"] or 0.0),
+                float(trade["lot"] or 0.0),
+            )
+            if part is None:
+                return (
+                    "Max daily risk is on, but an earlier trade on "
+                    f"{trade['symbol']} could not be priced"
+                )
+            used += part
+        if used + new_risk > cap + 1e-6:
+            return (
+                f"Max daily risk would be exceeded: {used:.2f} already risked today + "
+                f"{new_risk:.2f} for this signal > {cap:.2f}"
+            )
+        return None
 
     def _alert_once_today(self, key: str, message: str) -> None:
         today = date.today().isoformat()
