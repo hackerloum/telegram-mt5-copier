@@ -1,5 +1,5 @@
 # =====================================================================
-# setup-vps.ps1  —  One-time setup for a fresh Windows VPS
+# setup-vps.ps1 - One-time setup for a fresh Windows VPS
 # Recreates the Python virtual environment and installs dependencies.
 #
 # RUN THIS *ON THE VPS*, from inside the telegram_mt5_desktop folder,
@@ -16,7 +16,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $desktop = Join-Path $root "telegram_mt5_desktop"
 if (-not (Test-Path $desktop)) { throw "telegram_mt5_desktop folder not found next to scripts\" }
 
-Write-Host "`n=== TG-MT5 Copier — VPS setup ===" -ForegroundColor Cyan
+Write-Host "`n=== TG-MT5 Copier - VPS setup ===" -ForegroundColor Cyan
 Write-Host "Project: $desktop`n"
 
 # 1. Find Python 3.x
@@ -46,6 +46,6 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 Write-Host "`n=== Setup complete ===" -ForegroundColor Green
 Write-Host "Next steps:" -ForegroundColor Cyan
-Write-Host "  1. Make sure MetaTrader 5 is installed and logged into your broker."
-Write-Host "  2. Copy your .env, *.session and copier.sqlite3 into AppData\tg-mt5-copier\"
-Write-Host "  3. Install TG-MT5 Copier setup.exe and launch from Start Menu."
+Write-Host "  1. Put .env, telegram_mt5_copier.session, and data\copier.sqlite3 inside telegram_mt5_desktop."
+Write-Host "  2. Open MetaTrader 5 and log in."
+Write-Host "  3. Install TG-MT5 Copier setup.exe, then open it from the Start Menu."
