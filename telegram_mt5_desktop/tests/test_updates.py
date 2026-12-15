@@ -6,7 +6,7 @@ import tempfile
 
 from app.services.mt5_service import choose_order_filling
 from app.services.news_calendar import currencies_for_symbol, high_impact_events, _reset_cache_for_tests
-from app.services.updater import copy_update, should_keep_local, versions_differ
+from app.services.updater import copy_update, reset_installed_screens, should_keep_local, versions_differ
 from app.utils.channel_identifier import normalize_channel_identifier
 
 
@@ -85,6 +85,20 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual((dst / "app" / "new.py").read_text(encoding="utf-8"), "new")
             self.assertEqual((dst / ".env").read_text(encoding="utf-8"), "keep")
             self.assertEqual((dst / "data" / "copier.sqlite3").read_text(encoding="utf-8"), "keep-db")
+
+    def test_screen_update_replaces_old_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            incoming = root / "incoming"
+            installed = root / "installed"
+            (incoming / "ui_dist").mkdir(parents=True)
+            (incoming / "ui_dist" / "index.html").write_text("new", encoding="utf-8")
+            (installed / "ui_dist").mkdir(parents=True)
+            (installed / "ui_dist" / "old.js").write_text("old", encoding="utf-8")
+            reset_installed_screens(incoming, installed)
+            copy_update(incoming, installed)
+            self.assertEqual((installed / "ui_dist" / "index.html").read_text(encoding="utf-8"), "new")
+            self.assertFalse((installed / "ui_dist" / "old.js").exists())
 
 
 if __name__ == "__main__":

@@ -1,10 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TG-MT5 Copier",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "identifier": "com.tg-mt5-copier.app",
   "build": {
-    "frontendDist": "../dist",
+    "frontendDist": "../shell",
     "devUrl": "http://localhost:1420",
     "beforeDevCommand": "bun run dev",
     "beforeBuildCommand": "bun run build"
@@ -21,6 +21,7 @@
         "decorations": true
       }
     ],
+    "withGlobalTauri": true,
     "security": {
       "csp": null
     }

@@ -95,7 +95,15 @@ export default function Dashboard() {
                 </tr>
               </thead>
               <tbody>
-                {status.channels.map((channel) => (
+                {status.channels.map((channel: {
+                  identifier: string;
+                  display_name?: string;
+                  resolve_error?: string;
+                  lot_override?: number | null;
+                  enabled?: boolean;
+                  resolve_status?: string;
+                  last_status?: string;
+                }) => (
                   <tr key={channel.identifier} className="border-b border-border">
                     <td className="px-4 py-2">
                       <div className="font-medium">{channel.display_name || channel.identifier}</div>

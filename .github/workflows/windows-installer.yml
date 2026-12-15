@@ -1,0 +1,49 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows-installer.yml"
+      - "ui/shell/**"
+      - "ui/src-tauri/**"
+      - "ui/package.json"
+      - "ui/bun.lock"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend
+        working-directory: ui
+        run: bun install
+
+      - name: Build and publish the installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: ui
+          tagName: installer-${{ github.run_number }}
+          releaseName: TG-MT5 Copier 0.3.0
+          releaseBody: |
+            Install this setup file once. After that, the Update button in the app replaces both the copier and the screens.
+            Your Telegram login, settings, and trade history stay where they are.
+          releaseDraft: false
+          prerelease: false
+
+      - name: Keep the installer as a build artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: ui/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: warn
