@@ -8,6 +8,7 @@ from server.ws_manager import ws_manager
 from server.routes import copier, channels, positions, signals, settings, symbols, news, tools, replay, history
 from server.routes.setup import router as setup_router
 from server.routes.auth import router as auth_router
+from server.routes.updates import router as updates_router
 from server.deps import telegram, mt5, executor, database, settings as svc
 from app.services.notification_service import NotificationService
 
@@ -318,17 +319,28 @@ async def _watchdog_loop():
             database.log_error("watchdog_loop", str(exc))
 
 
+async def _resume_copier():
+    await asyncio.sleep(2)
+    if database.get_setting("copier_autostart") != "true":
+        return
+    from server.routes.copier import start_copier
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, start_copier)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Start all background loops
     pending_task = asyncio.create_task(_pending_loop())
     automation_task = asyncio.create_task(_automation_loop())
     watchdog_task = asyncio.create_task(_watchdog_loop())
+    resume_task = asyncio.create_task(_resume_copier())
     yield
     # Graceful shutdown
     pending_task.cancel()
     automation_task.cancel()
     watchdog_task.cancel()
+    resume_task.cancel()
     telegram.stop()
     mt5.shutdown()
 
@@ -358,6 +370,7 @@ app.include_router(replay.router, prefix="/api")
 app.include_router(history.router, prefix="/api")
 app.include_router(setup_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
+app.include_router(updates_router, prefix="/api")
 
 
 @app.websocket("/ws")

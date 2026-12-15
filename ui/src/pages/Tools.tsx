@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useExportCSV, useVPSScript } from "@/api/queries";
+import { useExportCSV, useVPSScript, useUpdateStatus, useApplyUpdate } from "@/api/queries";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Download, Server } from "lucide-react";
@@ -7,11 +7,38 @@ import { Download, Server } from "lucide-react";
 export default function Tools() {
   const exportCSV = useExportCSV();
   const vpsScript = useVPSScript();
+  const { data: update, refetch, isFetching } = useUpdateStatus();
+  const applyUpdate = useApplyUpdate();
   const [result, setResult] = useState("");
 
   return (
     <div className="space-y-5 max-w-xl">
       <h1 className="text-lg font-semibold text-foreground">Tools</h1>
+
+      <Card className="bg-card border-border">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">App Update</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            This version: {update?.current || "…"}. Latest on GitHub: {update?.latest || "…"}.
+            Updating keeps your Telegram login, settings, and trade history.
+          </p>
+          {update?.error && <p className="text-xs text-destructive">{update.error}</p>}
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" disabled={isFetching} onClick={() => refetch()}>
+              {isFetching ? "Checking…" : "Check for update"}
+            </Button>
+            <Button
+              size="sm"
+              disabled={!update?.update_available || applyUpdate.isPending}
+              onClick={() => applyUpdate.mutate()}
+            >
+              {applyUpdate.isPending ? "Updating…" : "Update now"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card className="bg-card border-border">
         <CardHeader className="pb-2">

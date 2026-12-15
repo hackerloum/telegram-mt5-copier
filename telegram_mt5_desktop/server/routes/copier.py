@@ -57,6 +57,7 @@ def start_copier():
     loaded = executor.load_pending_from_database()
     ok, message = telegram.start(_message_callback)
     _copier_should_run = ok
+    database.set_setting("copier_autostart", "true" if ok else "false")
     if loaded:
         message = f"{message}; restored {loaded} pending signals"
     return {"ok": ok, "message": message}
@@ -67,4 +68,5 @@ def stop_copier():
     global _copier_should_run
     telegram.stop()
     _copier_should_run = False
+    database.set_setting("copier_autostart", "false")
     return {"ok": True, "message": "Copier stopped"}
