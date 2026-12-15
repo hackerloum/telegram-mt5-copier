@@ -1,10 +1,11 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 import inspect
-import re
 import threading
 import time
 from typing import Callable
+
+from app.utils.channel_identifier import normalize_channel_identifier
 
 try:
     from telethon import TelegramClient, events
@@ -29,8 +30,21 @@ class TelegramService:
         self.last_error = ""
         self.startup_message = ""
         self.seen_message_keys: set[tuple[int, int]] = set()
+        self.reload_requested = False
         # Optional proxy settings (set by the app before connecting)
         self.proxy_settings: dict | None = None
+
+    def apply_credentials(self, api_id, api_hash, session_name: str) -> None:
+        changed = (
+            self.api_id != api_id
+            or self.api_hash != api_hash
+            or self.session_name != session_name
+        )
+        self.api_id = api_id
+        self.api_hash = api_hash
+        self.session_name = session_name
+        if changed and not self.running:
+            self.client = None
 
     def _build_client(self):
         """
@@ -149,6 +163,7 @@ class TelegramService:
 
         self.running = True
         self.ready = False
+        self.reload_requested = False
         self.last_error = ""
         self.startup_message = "Starting Telegram listener"
         self.seen_message_keys = set()
@@ -228,6 +243,9 @@ class TelegramService:
             next_poll = 0.0
             reconnect_fails = 0
             while self.running:
+                if self.reload_requested:
+                    self.reload_requested = False
+                    monitored = await self._refresh_monitored(monitored)
                 if time.monotonic() >= next_poll:
                     # Self-heal: the connection can drop silently overnight while
                     # the thread stays alive (idle disconnect over a VPS/proxy).
@@ -334,6 +352,7 @@ class TelegramService:
             # settings (lot, TP split, break-even, etc.) always match.
             label = identifier
             display = self._entity_label(entity, identifier)
+            self.database.set_channel_resolution(label, display, "ok", "")
             mapping: dict[int, str] = {peer_id: label}
             if raw_id is not None:
                 mapping[int(raw_id)] = label
@@ -344,7 +363,12 @@ class TelegramService:
             )
             return mapping
         except Exception as exc:
-            message = f"Could not resolve Telegram channel '{identifier}': {exc}"
+            friendly = (
+                f"Cannot listen to '{identifier}'. This Telegram account is not in that "
+                f"channel, or the id is wrong. ({exc})"
+            )
+            message = friendly
+            self.database.set_channel_resolution(identifier, "", "error", friendly)
             self.database.log_error("telegram_channel", message)
             self.database.log_signal(
                 identifier, None, message, None, None,
@@ -403,15 +427,29 @@ class TelegramService:
             pass
         return ids
 
+    async def _refresh_monitored(self, current: dict[int, str]) -> dict[int, str]:
+        channels = [
+            self._normalize_channel_identifier(row["identifier"])
+            for row in self.database.list_channels(enabled_only=True)
+        ]
+        if not channels:
+            self.startup_message = "No enabled channels"
+            return {}
+        try:
+            await self._prime_dialogs()
+            fresh = await self._resolve_channels(channels)
+        except Exception as exc:
+            self.database.log_error("telegram_reload", str(exc))
+            return current
+        if not fresh:
+            return current
+        names = ", ".join(sorted(set(fresh.values())))
+        self.startup_message = f"Telegram listener watching {names}"
+        return fresh
+
     @staticmethod
     def _normalize_channel_identifier(identifier: str) -> str:
-        value = identifier.strip()
-        match = re.search(r"(?:https?://)?t\.me/([^/?\s]+)", value, re.IGNORECASE)
-        if match:
-            value = match.group(1)
-        if value and not value.startswith("@") and not value.lstrip("-").isdigit():
-            value = f"@{value}"
-        return value
+        return normalize_channel_identifier(identifier)
 
     @staticmethod
     def _entity_label(entity, fallback: str) -> str:

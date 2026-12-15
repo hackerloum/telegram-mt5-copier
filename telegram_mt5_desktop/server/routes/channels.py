@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 from pydantic import BaseModel
-from server.deps import database
+from server.deps import database, telegram
 
 router = APIRouter()
 
@@ -31,8 +31,9 @@ def list_channels():
 
 @router.post("/channels")
 def add_channel(body: AddChannel):
-    database.add_channel(body.identifier)
-    return {"ok": True}
+    stored = database.add_channel(body.identifier)
+    telegram.reload_requested = True
+    return {"ok": True, "identifier": stored}
 
 
 @router.put("/channels/profiles")
@@ -50,10 +51,12 @@ def save_profiles(profiles: list[ProfileUpdate]):
 @router.delete("/channels/{channel_id}")
 def remove_channel(channel_id: int):
     database.remove_channel(channel_id)
+    telegram.reload_requested = True
     return {"ok": True}
 
 
 @router.patch("/channels/{channel_id}/enabled")
 def set_enabled(channel_id: int, enabled: bool):
     database.set_channel_enabled(channel_id, enabled)
+    telegram.reload_requested = True
     return {"ok": True}

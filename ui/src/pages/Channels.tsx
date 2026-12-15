@@ -25,6 +25,9 @@ type Channel = {
   disable_tp: number;
   tp_distribution: string;
   ai_min_score: number | null;
+  display_name?: string;
+  resolve_status?: string;
+  resolve_error?: string;
 };
 
 type Edits = Record<number, Partial<Channel>>;
@@ -71,7 +74,7 @@ export default function Channels() {
         <CardContent className="flex gap-2">
           <Input
             className="max-w-xs"
-            placeholder="@username or t.me/channel"
+            placeholder="Web link, -100 id, or @username"
             value={identifier}
             onChange={e => setIdentifier(e.target.value)}
             onKeyDown={e => {
@@ -116,7 +119,15 @@ export default function Channels() {
                         onCheckedChange={v => setEnabled.mutate({ id: ch.id, enabled: v })}
                       />
                     </td>
-                    <td className="px-4 py-2 font-medium text-foreground">{ch.identifier}</td>
+                    <td className="px-4 py-2 font-medium text-foreground">
+                      <div>{ch.display_name || ch.identifier}</div>
+                      {ch.display_name && (
+                        <div className="text-[11px] text-muted-foreground">{ch.identifier}</div>
+                      )}
+                      {ch.resolve_status === "error" && ch.resolve_error && (
+                        <div className="text-[11px] text-destructive">{ch.resolve_error}</div>
+                      )}
+                    </td>
                     <td className="px-4 py-2">
                       <Input
                         className="w-20 h-7 text-xs"
