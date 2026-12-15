@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { useStatus, useAuthStatus } from "@/api/queries";
+import { useStatus, useAuthStatus, useUpdateStatus, useApplyUpdate } from "@/api/queries";
 import { TelegramAuthModal } from "@/components/TelegramAuthModal";
 
 export function Header() {
   const { data: status } = useStatus();
   const { data: authStatus } = useAuthStatus();
+  const { data: update } = useUpdateStatus();
+  const applyUpdate = useApplyUpdate();
   const [showAuth, setShowAuth] = useState(false);
 
   return (
@@ -39,6 +41,15 @@ export function Header() {
       </Badge>
 
       <div className="ml-auto flex items-center gap-3">
+        {update?.update_available && (
+          <button
+            onClick={() => applyUpdate.mutate()}
+            disabled={applyUpdate.isPending}
+            className="text-xs px-2 py-1 rounded bg-primary/15 text-primary border border-primary/40 hover:bg-primary/25 transition-colors disabled:opacity-60"
+          >
+            {applyUpdate.isPending ? "Updating…" : `Update to ${update.latest}`}
+          </button>
+        )}
         {authStatus?.authorized ? (
           <span className="text-xs text-green-500 flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />

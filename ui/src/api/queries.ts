@@ -293,6 +293,36 @@ export function useSignIn() {
   });
 }
 
+export const useUpdateStatus = () =>
+  useQuery({
+    queryKey: ["update-status"],
+    queryFn: () =>
+      api.get("/updates").then(
+        (r) =>
+          r.data as {
+            current: string;
+            latest: string;
+            update_available: boolean;
+            error: string;
+          }
+      ),
+    refetchInterval: 10 * 60 * 1000,
+    retry: false,
+  });
+
+export const useApplyUpdate = () =>
+  useMutation({
+    mutationFn: () =>
+      api
+        .post("/updates/apply", {}, { timeout: 180_000 })
+        .then((r) => r.data as { ok: boolean; message: string }),
+    onSuccess: (d) => {
+      if (d?.ok) toast.success(d.message ?? "Update installed");
+      else toast.error(d?.message ?? "Update failed");
+    },
+    onError: (e: unknown) => toast.error(errMsg(e)),
+  });
+
 export function useSignIn2FA() {
   const qc = useQueryClient();
   return useMutation({

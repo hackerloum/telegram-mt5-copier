@@ -1,8 +1,12 @@
 import unittest
 from datetime import datetime, timedelta
 
+from pathlib import Path
+import tempfile
+
 from app.services.mt5_service import choose_order_filling
 from app.services.news_calendar import currencies_for_symbol, high_impact_events, _reset_cache_for_tests
+from app.services.updater import copy_update, should_keep_local, versions_differ
 from app.utils.channel_identifier import normalize_channel_identifier
 
 
@@ -51,6 +55,36 @@ class NewsTests(unittest.TestCase):
         titles = [title for title, _moment in high_impact_events({"USD"})]
         self.assertEqual(titles, ["USD Non-Farm Payrolls"])
         _reset_cache_for_tests(None)
+
+
+class UpdateTests(unittest.TestCase):
+    def test_version_compare(self):
+        self.assertFalse(versions_differ("0.2.0", "0.2.0"))
+        self.assertTrue(versions_differ("0.2.0", "0.3.0"))
+        self.assertFalse(versions_differ("0.2.0", ""))
+        self.assertTrue(versions_differ("", "0.2.0"))
+
+    def test_copy_keeps_login_and_database(self):
+        self.assertTrue(should_keep_local(Path(".env")))
+        self.assertTrue(should_keep_local(Path("data") / "copier.sqlite3"))
+        self.assertTrue(should_keep_local(Path("telegram_mt5_copier.session")))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src"
+            dst = root / "dst"
+            (src / "app").mkdir(parents=True)
+            (src / "app" / "new.py").write_text("new", encoding="utf-8")
+            (src / ".env").write_text("secret", encoding="utf-8")
+            (src / "data").mkdir()
+            (src / "data" / "copier.sqlite3").write_text("new-db", encoding="utf-8")
+            dst.mkdir()
+            (dst / ".env").write_text("keep", encoding="utf-8")
+            (dst / "data").mkdir()
+            (dst / "data" / "copier.sqlite3").write_text("keep-db", encoding="utf-8")
+            copy_update(src, dst)
+            self.assertEqual((dst / "app" / "new.py").read_text(encoding="utf-8"), "new")
+            self.assertEqual((dst / ".env").read_text(encoding="utf-8"), "keep")
+            self.assertEqual((dst / "data" / "copier.sqlite3").read_text(encoding="utf-8"), "keep-db")
 
 
 if __name__ == "__main__":
