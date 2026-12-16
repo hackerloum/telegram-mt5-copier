@@ -5,6 +5,7 @@ import threading
 import time
 from typing import Callable
 
+from app.services.scalp import parse_heads_up
 from app.utils.channel_identifier import normalize_channel_identifier
 
 try:
@@ -14,6 +15,12 @@ except ImportError:  # pragma: no cover - depends on local install
     TelegramClient = None
     events = None
     telethon_utils = None
+
+
+def stale_heads_up(message):
+    if not parse_heads_up(message.raw_text or ""):
+        return False
+    return not message.date or datetime.now(timezone.utc) - message.date > timedelta(seconds=30)
 
 
 class TelegramService:
@@ -224,7 +231,7 @@ class TelegramService:
                 if matched_id is None:
                     return
                 text = event.raw_text or ""
-                if not text.strip():
+                if not text.strip() or stale_heads_up(event.message):
                     return
                 self._dispatch_once(matched_id, event.message.id, text, monitored[matched_id], message_callback)
 
@@ -235,7 +242,7 @@ class TelegramService:
                 if matched_id is None:
                     return
                 text = event.raw_text or ""
-                if not text.strip():
+                if not text.strip() or stale_heads_up(event.message):
                     return
                 message_callback(text, monitored[matched_id], event.message.id)
 
@@ -389,7 +396,7 @@ class TelegramService:
                 for message in reversed(messages):
                     if not message or not message.raw_text:
                         continue
-                    if message.date and message.date < since:
+                    if stale_heads_up(message) or (message.date and message.date < since):
                         continue
                     self._dispatch_once(
                         peer_id,

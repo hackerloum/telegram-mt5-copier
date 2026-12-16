@@ -9,6 +9,7 @@ import { AutoUpdateBanner } from "@/components/AutoUpdateBanner";
 
 const Dashboard     = lazy(() => import("@/pages/Dashboard"));
 const Channels      = lazy(() => import("@/pages/Channels"));
+const SmartScalping = lazy(() => import("@/pages/SmartScalping"));
 const RiskSettings  = lazy(() => import("@/pages/RiskSettings"));
 const SignalLog     = lazy(() => import("@/pages/SignalLog"));
 const PendingSignals = lazy(() => import("@/pages/PendingSignals"));
@@ -46,6 +47,7 @@ export default function App() {
                 <Route path="/"          element={<Dashboard />} />
                 <Route path="/channels"  element={<Channels />} />
                 <Route path="/risk"      element={<RiskSettings />} />
+                <Route path="/smart"     element={<SmartScalping />} />
                 <Route path="/signals"   element={<SignalLog />} />
                 <Route path="/pending"   element={<PendingSignals />} />
                 <Route path="/positions" element={<Positions />} />

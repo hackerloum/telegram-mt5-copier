@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import {
   LayoutDashboard,
   Radio,
+  Activity,
   ShieldCheck,
   FileText,
   Clock,
@@ -19,6 +20,7 @@ const NAV = [
   { to: "/",           label: "Dashboard",     icon: LayoutDashboard },
   { to: "/channels",   label: "Channels",      icon: Radio },
   { to: "/risk",       label: "Risk Settings", icon: ShieldCheck },
+  { to: "/smart",      label: "Smart Scalping", icon: Activity },
   { to: "/signals",    label: "Signal Log",    icon: FileText },
   { to: "/pending",    label: "Pending",       icon: Clock },
   { to: "/positions",  label: "Positions",     icon: TrendingUp },

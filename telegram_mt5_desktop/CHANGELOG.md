@@ -2,6 +2,13 @@
 
 Newest version first. The in-app Update screen shows every section newer than the version you have installed.
 
+## 0.5.7
+- Smart Scalping is available from the sidebar. It starts off. Enable it only after testing on a hedging demo account.
+- Enter up to two protected positions on a fresh directional heads-up by default. Add one at a time only on confirmed favorable setups within the shared risk budget, target count and position limits.
+- Set a separate split from TP2 onward. TP1 moves all scalp stops to entry without selling or buying back any volume. Optional ATR trailing can tighten them further.
+- Review recent decisions, run a read-only MT5 demo check and replay historical XAUUSD quotes offline. Telegram order alerts can report decisions.
+- Ignore scalping heads-ups older than 30 seconds during Telegram catch-up.
+
 ## 0.5.6
 - A directional scalping heads-up with a recognized symbol now opens one market position immediately, subject to the copier's risk checks. It uses one open-trade slot regardless of the later target count.
 - The opening order includes a protective SL at 1.5 times the 14-period M15 ATR, falling back to 0.25% of price, with a $5 minimum distance for gold. This stop remains if levels never arrive.

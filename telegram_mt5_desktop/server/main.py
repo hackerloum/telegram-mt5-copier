@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from server.ws_manager import ws_manager
-from server.routes import copier, channels, positions, signals, settings, symbols, news, tools, replay, history
+from server.routes import copier, channels, positions, signals, settings, symbols, news, tools, replay, history, smart
 from server.routes.setup import router as setup_router
 from server.routes.auth import router as auth_router
 from server.routes.updates import router as updates_router
@@ -129,6 +129,9 @@ async def _automation_loop():
                 continue
             loop = asyncio.get_event_loop()
 
+            smart_tickets = await loop.run_in_executor(
+                None, executor.poll_smart, lambda: telegram.running and telegram.ready
+            )
             # Partial closes
             partial_results = await loop.run_in_executor(
                 None, lambda: executor.process_partial_closes(mt5)
@@ -142,6 +145,8 @@ async def _automation_loop():
 
             for position in open_positions:
                 ticket = int(position.get("ticket", 0))
+                if ticket in smart_tickets:
+                    continue
                 symbol = str(position.get("symbol", ""))
                 open_price = float(position.get("price_open", 0.0))
                 current = float(position.get("price_current", 0.0))
@@ -203,7 +208,9 @@ async def _automation_loop():
             # can no longer turn into losses.
             if risk.get("breakeven_after_tp1", True):
                 await loop.run_in_executor(
-                    None, lambda: _protect_after_first_tp(mt5.app_positions())
+                    None, lambda: _protect_after_first_tp(
+                        [p for p in mt5.app_positions() if p["ticket"] not in smart_tickets]
+                    )
                 )
 
             # Scalps: BE all legs when TP1 is touched by price (do not close).
@@ -479,6 +486,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(smart.router, prefix="/api")
 app.include_router(copier.router, prefix="/api")
 app.include_router(channels.router, prefix="/api")
 app.include_router(positions.router, prefix="/api")

@@ -26,6 +26,13 @@ class Database:
             cur = self._conn.cursor()
             cur.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS smart_scalps (
+                    signal_id INTEGER PRIMARY KEY,
+                    channel TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    active INTEGER NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -880,3 +887,16 @@ class Database:
         with self._lock:
             self._conn.execute("DELETE FROM partial_close_plans WHERE ticket = ?", (int(ticket),))
             self._conn.commit()
+
+    def store_smart(self, plan):
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO smart_scalps VALUES (?, ?, ?, ?)",
+                (plan.signal_id, plan.channel, plan.model_dump_json(), int(not plan.finished)),
+            )
+
+    def smart_states(self, active_only=True):
+        query = "SELECT state FROM smart_scalps "
+        query += "WHERE active = 1" if active_only else "ORDER BY signal_id DESC LIMIT 20"
+        with self._lock:
+            return [r[0] for r in self._conn.execute(query)]
