@@ -393,11 +393,39 @@ def _phone_runtime() -> None:
 
 async def _resume_copier():
     await asyncio.sleep(2)
-    if database.get_setting("copier_autostart") != "true":
+    marker = BASE_DIR / "data" / ".start_copier_after_update"
+    force_after_update = marker.exists()
+    if force_after_update:
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+        database.set_setting("copier_autostart", "true")
+    if not force_after_update and database.get_setting("copier_autostart") != "true":
         return
     from server.routes.copier import start_copier
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, start_copier)
+
+
+async def _auto_update_loop():
+    """Periodic update check + countdown ticks (works even when the window is in the tray)."""
+    from app.services.auto_update import get_controller
+    from app.services.alerts import loop_failed
+
+    controller = get_controller(BASE_DIR)
+    # Short delay so startup is not competing with MT5/Telegram bring-up.
+    await asyncio.sleep(20)
+    while True:
+        try:
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, controller.tick)
+        except Exception as exc:
+            try:
+                loop_failed("auto_update", exc)
+            except Exception:
+                pass
+        await asyncio.sleep(5)
 
 
 @asynccontextmanager
@@ -415,6 +443,7 @@ async def lifespan(app: FastAPI):
     automation_task = asyncio.create_task(_automation_loop())
     watchdog_task = asyncio.create_task(_watchdog_loop())
     resume_task = asyncio.create_task(_resume_copier())
+    auto_update_task = asyncio.create_task(_auto_update_loop())
     try:
         yield
     finally:
@@ -423,6 +452,7 @@ async def lifespan(app: FastAPI):
         automation_task.cancel()
         watchdog_task.cancel()
         resume_task.cancel()
+        auto_update_task.cancel()
         stop_command_bot()
         app_stopped()
         telegram.stop()

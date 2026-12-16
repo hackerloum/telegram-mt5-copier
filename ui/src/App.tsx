@@ -5,6 +5,7 @@ import { Header } from "@/components/layout/Header";
 import { Toaster } from "@/components/ui/sonner";
 import { SetupGuard } from "@/components/SetupGuard";
 import { UpdateChecker } from "@/components/UpdateChecker";
+import { AutoUpdateBanner } from "@/components/AutoUpdateBanner";
 
 const Dashboard     = lazy(() => import("@/pages/Dashboard"));
 const Channels      = lazy(() => import("@/pages/Channels"));
@@ -38,6 +39,7 @@ export default function App() {
         <Sidebar />
         <div className="flex flex-col flex-1 overflow-hidden">
           <Header />
+          <AutoUpdateBanner />
           <main className="flex-1 overflow-y-auto p-6">
             <Suspense fallback={<PageLoader />}>
               <Routes>

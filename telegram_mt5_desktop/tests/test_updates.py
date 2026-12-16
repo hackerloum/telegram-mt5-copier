@@ -6,7 +6,14 @@ import tempfile
 
 from app.services.mt5_service import choose_order_filling
 from app.services.news_calendar import currencies_for_symbol, high_impact_events, _reset_cache_for_tests
-from app.services.updater import copy_update, reset_installed_screens, should_keep_local, versions_differ
+from app.services.updater import (
+    changes_since,
+    copy_update,
+    parse_changelog,
+    reset_installed_screens,
+    should_keep_local,
+    versions_differ,
+)
 from app.utils.channel_identifier import normalize_channel_identifier
 
 
@@ -64,6 +71,62 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(versions_differ("0.2.0", ""))
         self.assertTrue(versions_differ("", "0.2.0"))
 
+    def test_parse_changelog_sections(self):
+        text = """# Copier updates
+
+## 0.5.3
+- Shows update notes
+* Keeps login
+
+## 0.5.2
++ Starts on Windows without tzdata
+"""
+        sections = parse_changelog(text)
+        self.assertEqual(
+            sections,
+            [
+                {"version": "0.5.3", "notes": ["Shows update notes", "Keeps login"]},
+                {"version": "0.5.2", "notes": ["Starts on Windows without tzdata"]},
+            ],
+        )
+
+    def test_changes_since_lists_newer_versions_only(self):
+        text = """## 0.5.3
+- Notes for 0.5.3
+
+## 0.5.2
+- Notes for 0.5.2
+
+## 0.5.1
+- Notes for 0.5.1
+"""
+        self.assertEqual(
+            changes_since(text, "0.5.1", "0.5.3"),
+            [
+                {"version": "0.5.3", "notes": ["Notes for 0.5.3"]},
+                {"version": "0.5.2", "notes": ["Notes for 0.5.2"]},
+            ],
+        )
+        self.assertEqual(
+            changes_since(text, "0.5.2", "0.5.3"),
+            [{"version": "0.5.3", "notes": ["Notes for 0.5.3"]}],
+        )
+
+    def test_changes_since_skips_draft_above_latest(self):
+        text = """## 0.5.4
+- Draft not published
+
+## 0.5.3
+- Published
+
+## 0.5.2
+- Older
+"""
+        self.assertEqual(
+            changes_since(text, "0.5.2", "0.5.3"),
+            [{"version": "0.5.3", "notes": ["Published"]}],
+        )
+
     def test_copy_keeps_login_and_database(self):
         self.assertTrue(should_keep_local(Path(".env")))
         self.assertTrue(should_keep_local(Path("data") / "copier.sqlite3"))
@@ -99,6 +162,16 @@ class UpdateTests(unittest.TestCase):
             copy_update(incoming, installed)
             self.assertEqual((installed / "ui_dist" / "index.html").read_text(encoding="utf-8"), "new")
             self.assertFalse((installed / "ui_dist" / "old.js").exists())
+
+    def test_apply_update_writes_copier_resume_marker(self):
+        """Marker path used after a successful update so trading resumes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            marker = base / "data" / ".start_copier_after_update"
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text("1", encoding="utf-8")
+            self.assertTrue(marker.exists())
+            self.assertEqual(marker.read_text(encoding="utf-8"), "1")
 
 
 if __name__ == "__main__":

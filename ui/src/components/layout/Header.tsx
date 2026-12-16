@@ -1,14 +1,18 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
-import { useStatus, useAuthStatus, useUpdateStatus, useApplyUpdate } from "@/api/queries";
+import { useStatus, useAuthStatus, useUpdateStatus } from "@/api/queries";
 import { TelegramAuthModal } from "@/components/TelegramAuthModal";
 
 export function Header() {
   const { data: status } = useStatus();
   const { data: authStatus } = useAuthStatus();
   const { data: update } = useUpdateStatus();
-  const applyUpdate = useApplyUpdate();
   const [showAuth, setShowAuth] = useState(false);
+  const firstNotes = (update?.changes || [])
+    .flatMap((section) => section.notes)
+    .slice(0, 3)
+    .join(" · ");
 
   return (
     <header className="h-12 border-b border-border bg-card flex items-center px-6 gap-4 shrink-0">
@@ -42,13 +46,13 @@ export function Header() {
 
       <div className="ml-auto flex items-center gap-3">
         {update?.update_available && (
-          <button
-            onClick={() => applyUpdate.mutate()}
-            disabled={applyUpdate.isPending}
-            className="text-xs px-2 py-1 rounded bg-primary/15 text-primary border border-primary/40 hover:bg-primary/25 transition-colors disabled:opacity-60"
+          <Link
+            to="/tools"
+            title={firstNotes || `Open Tools to see what is in ${update.latest}`}
+            className="text-xs px-2 py-1 rounded bg-primary/15 text-primary border border-primary/40 hover:bg-primary/25 transition-colors"
           >
-            {applyUpdate.isPending ? "Updating…" : `Update to ${update.latest}`}
-          </button>
+            Update to {update.latest} — see what's new
+          </Link>
         )}
         {authStatus?.authorized ? (
           <span className="text-xs text-green-500 flex items-center gap-1">

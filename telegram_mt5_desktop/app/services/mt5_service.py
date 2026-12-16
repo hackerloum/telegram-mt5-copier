@@ -63,6 +63,8 @@ class MT5Service:
         self.connected = False
         self.last_error = ""
         self._queue: queue.Queue = queue.Queue()
+        self._busy = False
+        self._busy_lock = threading.Lock()
         self._worker = threading.Thread(
             target=self._worker_loop,
             name="mt5-ipc",
@@ -76,11 +78,15 @@ class MT5Service:
             if item is None:
                 return
             fn, box, event = item
+            with self._busy_lock:
+                self._busy = True
             try:
                 box["result"] = fn()
             except Exception as exc:  # noqa: BLE001 - hand the error back to the caller
                 box["error"] = exc
             finally:
+                with self._busy_lock:
+                    self._busy = False
                 event.set()
 
     def _submit(self, fn: Callable) -> Any:
@@ -92,6 +98,12 @@ class MT5Service:
         if "error" in box:
             raise box["error"]
         return box.get("result")
+
+    def worker_queue_idle(self) -> bool:
+        """True when no MetaTrader IPC calls are waiting or running."""
+        with self._busy_lock:
+            busy = self._busy
+        return (not busy) and self._queue.empty()
 
     @_on_mt5_thread
     def initialize(self) -> bool:

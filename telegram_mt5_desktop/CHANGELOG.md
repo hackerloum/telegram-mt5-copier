@@ -1,0 +1,32 @@
+# Copier updates
+
+Newest version first. The in-app Update screen shows every section newer than the version you have installed.
+
+## 0.5.3
+- When an update is available, the Tools page lists what is in it before you install
+- Automatic updates (on by default): checks in the background about every 30 minutes, shows a 5-minute countdown with Update now / Not now, then installs if nobody acts
+- Not now postpones until the next background check (~30 minutes)
+- Before swapping files: backs up the program, runs a pre-flight import, waits for any in-flight MT5 order to finish
+- If the new version is not healthy on port 8765 within about 2 minutes, restores the backup and restarts the previous version
+- After Update, the app restarts and the copier starts again on its own; open positions stay in MT5 and management resumes after restart
+- Update check still keeps your login, settings, and trade history
+
+## 0.5.2
+- Fix: the app starts on Windows even when timezone data is missing
+- Rome time in phone reports falls back to UTC if needed
+- Adds the tzdata package so Rome time works after a full update
+
+## 0.5.1
+- Phone bot: send `status` or `report` (or `/status` / `/report`) for a full snapshot
+- Report includes account, today P/L, open copier trades, pending entries, and recent signals
+- `/help` mentions the new words
+
+## 0.5.0
+- Phone alerts for fills, pending orders, TP/SL, rejects, risk skips, and connection problems
+- Bot commands: `/status`, `/positions`, `/pause`, `/resume`, `/help`
+- Healthchecks heartbeat URL and optional process-watch script
+- Send test alert button in Risk Settings
+
+## 0.4.0
+- Safer order sizing and stop placement for broker rules
+- Only manage this app's magic trades

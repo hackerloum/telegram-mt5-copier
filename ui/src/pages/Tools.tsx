@@ -1,15 +1,53 @@
-import { useState } from "react";
-import { useExportCSV, useVPSScript, useUpdateStatus, useApplyUpdate } from "@/api/queries";
+import { useEffect, useState } from "react";
+import {
+  useExportCSV,
+  useVPSScript,
+  useUpdateStatus,
+  useApplyUpdate,
+  usePostponeUpdate,
+  useSettings,
+  useSaveSettings,
+} from "@/api/queries";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Download, Server } from "lucide-react";
+import { toast } from "sonner";
 
 export default function Tools() {
   const exportCSV = useExportCSV();
   const vpsScript = useVPSScript();
   const { data: update, refetch, isFetching } = useUpdateStatus();
   const applyUpdate = useApplyUpdate();
+  const postpone = usePostponeUpdate();
+  const { data: settings } = useSettings();
+  const saveSettings = useSaveSettings();
   const [result, setResult] = useState("");
+  const [autoUpdate, setAutoUpdate] = useState(true);
+
+  useEffect(() => {
+    if (!settings) return;
+    const value = (settings as Record<string, unknown>).auto_update_enabled;
+    setAutoUpdate(value === undefined ? true : Boolean(value));
+  }, [settings]);
+
+  function toggleAutoUpdate(next: boolean) {
+    setAutoUpdate(next);
+    saveSettings.mutate(
+      { auto_update_enabled: next },
+      {
+        onSuccess: () =>
+          toast.success(next ? "Automatic updates on" : "Automatic updates off"),
+        onError: () => {
+          setAutoUpdate(!next);
+          toast.error("Could not save automatic update setting");
+        },
+      }
+    );
+  }
+
+  const auto = update?.auto;
+  const showNotes = Boolean(update?.update_available || auto?.pending);
 
   return (
     <div className="space-y-5 max-w-xl">
@@ -23,18 +61,76 @@ export default function Tools() {
           <p className="text-sm text-muted-foreground">
             This version: {update?.current || "…"}. Latest on GitHub: {update?.latest || "…"}.
             Update now replaces the copier and the screens, and keeps your Telegram login, settings, and trade history.
+            Open positions stay in MetaTrader; management resumes after restart.
           </p>
+
+          <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
+            <div>
+              <p className="text-sm text-foreground">Automatic updates</p>
+              <p className="text-xs text-muted-foreground">
+                Checks about every 30 minutes. When a version is ready, waits 5 minutes then installs unless you press Not now.
+              </p>
+            </div>
+            <Switch checked={autoUpdate} onCheckedChange={toggleAutoUpdate} />
+          </div>
+
+          {auto?.pending && (
+            <p className="text-sm text-foreground">
+              Auto-install in {Math.max(0, auto.seconds_remaining)}s
+              {auto.target_version ? ` (to ${auto.target_version})` : ""}.
+            </p>
+          )}
+
+          {showNotes && (
+            <div className="rounded-md border border-border bg-muted/30 px-3 py-2 space-y-2">
+              <p className="text-sm font-medium text-foreground">
+                What is in {update?.latest || auto?.target_version || "this update"}
+              </p>
+              {((auto?.changes?.length ? auto.changes : update?.changes) || []).length > 0 ? (
+                <div className="space-y-3">
+                  {((auto?.changes?.length ? auto.changes : update?.changes) || []).map((section) => (
+                    <div key={section.version} className="space-y-1">
+                      <ul className="list-disc pl-4 space-y-1">
+                        {(section.notes.length > 0
+                          ? section.notes
+                          : ["No notes listed for this version."]
+                        ).map((note) => (
+                          <li key={note} className="text-sm text-foreground">
+                            {note}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Update notes could not be loaded. You can still install the update.
+                </p>
+              )}
+            </div>
+          )}
           {update?.error && <p className="text-xs text-destructive">{update.error}</p>}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={isFetching} onClick={() => refetch()}>
               {isFetching ? "Checking…" : "Check for update"}
             </Button>
+            {auto?.pending && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={postpone.isPending || applyUpdate.isPending}
+                onClick={() => postpone.mutate()}
+              >
+                Not now
+              </Button>
+            )}
             <Button
               size="sm"
-              disabled={!update?.update_available || applyUpdate.isPending}
+              disabled={!update?.update_available || applyUpdate.isPending || auto?.applying}
               onClick={() => applyUpdate.mutate()}
             >
-              {applyUpdate.isPending ? "Updating…" : "Update now"}
+              {applyUpdate.isPending || auto?.applying ? "Updating…" : "Update now"}
             </Button>
           </div>
         </CardContent>
