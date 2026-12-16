@@ -14,11 +14,30 @@ from server.routes.alerts import router as alerts_router
 from server.deps import telegram, mt5, executor, database, settings as svc, BASE_DIR
 from app.services.notification_service import NotificationService
 from app.services.order_safety import is_app_magic
-from app.services.status_report import note_process_start
-
-note_process_start()
 
 notifier = NotificationService(svc)
+
+
+def _record_startup_failure() -> None:
+    """Keep a traceback even when the window hides the Python console."""
+    import traceback
+
+    try:
+        log_dir = BASE_DIR / "data" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with (log_dir / "startup.log").open("a", encoding="utf-8") as handle:
+            handle.write(traceback.format_exc())
+            handle.write("\n")
+    except Exception:
+        pass
+
+
+try:
+    from app.services.status_report import note_process_start
+
+    note_process_start()
+except Exception:
+    _record_startup_failure()
 
 
 async def _pending_loop():
@@ -386,8 +405,11 @@ async def lifespan(app: FastAPI):
     from app.services.alerts import app_started, app_stopped, start_command_bot, stop_command_bot
     from app.services.updater import local_version
 
-    app_started(local_version(BASE_DIR) or "unknown", kill_switch=svc.get_bool("kill_switch", False))
-    start_command_bot()
+    try:
+        app_started(local_version(BASE_DIR) or "unknown", kill_switch=svc.get_bool("kill_switch", False))
+        start_command_bot()
+    except Exception:
+        _record_startup_failure()
     # Start all background loops
     pending_task = asyncio.create_task(_pending_loop())
     automation_task = asyncio.create_task(_automation_loop())

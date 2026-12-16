@@ -9,17 +9,9 @@ from app.services.status_report import collect_snapshot, format_full_report
 class CopierActions:
     def status_text(self) -> list[str]:
         try:
-            snapshot = collect_snapshot()
-        except Exception:
-            snapshot = {
-                "mt5_connected": False,
-                "mt5_error": "report could not be read",
-                "positions_unavailable": True,
-                "closed_pnl": 0.0,
-                "closed_pnl_source": "local",
-                "error_window": "in the last hour",
-            }
-        return format_full_report(snapshot)
+            return format_full_report(collect_snapshot())
+        except Exception as exc:
+            return [f"Report could not be built: {type(exc).__name__}: {exc}"]
 
     def positions_text(self) -> str:
         from server.deps import mt5
