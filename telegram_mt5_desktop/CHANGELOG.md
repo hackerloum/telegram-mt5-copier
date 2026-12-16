@@ -2,6 +2,10 @@
 
 Newest version first. The in-app Update screen shows every section newer than the version you have installed.
 
+## 0.5.8
+- Fixed repeated Telegram “Copier started” and “Clean shutdown” alerts from duplicate backend launches. An immediate port conflict no longer starts the bot, resumes trading or sends lifecycle messages.
+- The update helper now gives the desktop watchdog 15 seconds to restart the API before attempting a standalone launch.
+
 ## 0.5.7
 - Smart Scalping is available from the sidebar. It starts off. Enable it only after testing on a hedging demo account.
 - Enter up to two protected positions on a fresh directional heads-up by default. Add one at a time only on confirmed favorable setups within the shared risk budget, target count and position limits.

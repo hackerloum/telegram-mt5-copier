@@ -47,10 +47,14 @@ def main() -> int:
     else:
         return 0
 
-    time.sleep(0.75)
-    if _listening():
-        # Something else (usually the desktop shell) already restarted us.
-        return 0
+    # The installed desktop shell checks its child only every five seconds.
+    # Leave room for two checks plus Python imports on a slow Windows VPS.
+    # Winning this race would leave an orphan holding the API port while
+    # the shell tries to respawn its own child every five seconds.
+    for _ in range(30):
+        time.sleep(0.5)
+        if _listening():
+            return 0
 
     python = str(_python(base_dir))
     kwargs: dict = {

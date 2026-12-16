@@ -447,30 +447,37 @@ async def lifespan(app: FastAPI):
     from app.services.alerts import app_started, app_stopped, start_command_bot, stop_command_bot
     from app.services.updater import local_version
 
-    try:
-        app_started(local_version(BASE_DIR) or "unknown", kill_switch=svc.get_bool("kill_switch", False))
-        start_command_bot()
-    except Exception:
-        _record_startup_failure()
-    # Start all background loops
-    pending_task = asyncio.create_task(_pending_loop())
-    automation_task = asyncio.create_task(_automation_loop())
-    watchdog_task = asyncio.create_task(_watchdog_loop())
-    resume_task = asyncio.create_task(_resume_copier())
-    auto_update_task = asyncio.create_task(_auto_update_loop())
+    # Uvicorn runs ASGI startup BEFORE binding its socket. A failed bind
+    # immediately runs shutdown too. Keep that path free of bot, copier,
+    # updater and MT5 side effects, including shutdown notifications.
+    workers = []
+    activated = False
+
+    async def activate():
+        nonlocal activated
+        await asyncio.sleep(1)
+        activated = True
+        try:
+            app_started(local_version(BASE_DIR) or "unknown", kill_switch=svc.get_bool("kill_switch", False))
+            start_command_bot()
+        except Exception:
+            _record_startup_failure()
+        for worker in (_pending_loop, _automation_loop, _watchdog_loop, _resume_copier, _auto_update_loop):
+            workers.append(asyncio.create_task(worker()))
+
+    startup = asyncio.create_task(activate())
     try:
         yield
     finally:
-        # Graceful shutdown
-        pending_task.cancel()
-        automation_task.cancel()
-        watchdog_task.cancel()
-        resume_task.cancel()
-        auto_update_task.cancel()
-        stop_command_bot()
-        app_stopped()
-        telegram.stop()
-        mt5.shutdown()
+        startup.cancel()
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(startup, *workers, return_exceptions=True)
+        if activated:
+            stop_command_bot()
+            app_stopped()
+            telegram.stop()
+            mt5.shutdown()
 
 
 app = FastAPI(title="TG MT5 Copier API", lifespan=lifespan)
