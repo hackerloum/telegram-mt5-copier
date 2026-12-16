@@ -16,6 +16,15 @@ from app.services.order_safety import (
 logger = logging.getLogger("telegram_mt5_copier.executor")
 
 
+def _notify(name: str, *args, **kwargs) -> None:
+    """Fire a phone alert without letting a notification failure affect the trade."""
+    try:
+        from app.services import alerts as phone_alerts
+        getattr(phone_alerts, name)(*args, **kwargs)
+    except Exception:
+        logger.exception("Alert %s failed", name)
+
+
 @dataclass
 class PendingSignal:
     signal_id: int
@@ -130,6 +139,7 @@ class TradeExecutor:
                 "Duplicate signal text seen recently",
                 "failed",
             )
+            _notify("risk_skipped", channel, raw_text, "Duplicate signal text seen recently")
             return TradeResult(False, "Duplicate signal text seen recently", raw_result=f"signal_id={signal_id}")
 
         # ── AI analysis (when enabled) ────────────────────────────────
@@ -165,6 +175,12 @@ class TradeExecutor:
                             f"AI classified as non-signal (score {ai_score}/10): {ai_reason}",
                             "failed", ai_score=ai_score, ai_reason=ai_reason,
                         )
+                        _notify(
+                            "parse_failed",
+                            channel,
+                            raw_text,
+                            f"AI classified as non-signal (score {ai_score}/10): {ai_reason}",
+                        )
                         return TradeResult(False, f"AI: not a trading signal (score {ai_score}/10)")
 
                     if ai_score < min_score:
@@ -174,6 +190,12 @@ class TradeExecutor:
                             None, None,
                             f"{ai_reason}",
                             "failed", ai_score=ai_score, ai_reason=ai_reason,
+                        )
+                        _notify(
+                            "risk_skipped",
+                            channel,
+                            raw_text,
+                            f"AI score {ai_score}/10 below threshold {min_score}: {ai_reason}",
                         )
                         return TradeResult(
                             False,
@@ -201,6 +223,7 @@ class TradeExecutor:
                 "Parse failed", None, None, str(exc), "failed",
                 ai_score=ai_score, ai_reason=ai_reason,
             )
+            _notify("parse_failed", channel, raw_text, str(exc))
             return TradeResult(False, str(exc), raw_result=f"signal_id={signal_id}")
 
         self._apply_symbol_mapping(signal)
@@ -358,6 +381,7 @@ class TradeExecutor:
                 )
                 with self._lock:
                     self._pending_entry_signals.pop(key, None)
+                _notify("pending_expired", pending.signal, reason)
                 results.append(TradeResult(False, reason))
                 continue
 
@@ -365,6 +389,7 @@ class TradeExecutor:
                 pending.signal_id,
                 pending.signal,
                 allow_pending=False,
+                from_pending=True,
             )
             if result.success or result.message != "Still waiting for entry range":
                 with self._lock:
@@ -389,6 +414,7 @@ class TradeExecutor:
             expires_at = created_at + timedelta(minutes=self._pending_expiry_minutes(profile))
             if datetime.now() >= expires_at:
                 self.database.cancel_pending_signal(int(row["id"]), "Pending entry expired while app was offline")
+                _notify("pending_expired", signal, "Pending entry expired while the app was offline")
                 continue
             key = (signal.source_channel, signal.telegram_message_id)
             with self._lock:
@@ -401,7 +427,7 @@ class TradeExecutor:
             loaded += 1
         return loaded
 
-    def _validate_and_execute(self, signal_id: int, signal, allow_pending: bool = True):
+    def _validate_and_execute(self, signal_id: int, signal, allow_pending: bool = True, from_pending: bool = False):
         profile = self.database.get_channel_profile(signal.source_channel)
 
         # Apply per-channel overrides
@@ -426,6 +452,7 @@ class TradeExecutor:
                 signal_id, None, "MT5 connection failed", None, None, reason, "failed"
             )
             self.database.log_error("mt5_connect", reason)
+            _notify("order_rejected", signal, None, reason)
             return TradeResult(False, reason)
 
         tick = self.mt5.symbol_tick(signal.symbol)
@@ -435,6 +462,7 @@ class TradeExecutor:
                 signal_id, None, reason, None, None, reason, "failed"
             )
             self.database.log_error("symbol_tick", reason)
+            _notify("order_rejected", signal, None, reason)
             return TradeResult(False, reason)
 
         live_price = float(tick["ask"] if signal.direction == "BUY" else tick["bid"])
@@ -458,6 +486,14 @@ class TradeExecutor:
                     )
                     self.database.update_signal_result(
                         signal_id, live_price, reason, None, None, reason, "failed"
+                    )
+                    _notify(
+                        "risk_skipped",
+                        signal.source_channel,
+                        signal.raw_text,
+                        reason,
+                        symbol=signal.symbol,
+                        direction=signal.direction,
                     )
                     return TradeResult(False, reason, price=live_price)
 
@@ -500,6 +536,14 @@ class TradeExecutor:
             )
             self.database.log_error("risk_sizing", risk_skip)
             logger.info("Risk sizing skipped signal %s: %s", signal_id, risk_skip)
+            _notify(
+                "risk_skipped",
+                signal.source_channel,
+                signal.raw_text,
+                risk_skip,
+                symbol=signal.symbol,
+                direction=signal.direction,
+            )
             return TradeResult(False, risk_skip, price=live_price)
         risk_sized = risk_plan is not None
         if risk_plan:
@@ -514,6 +558,14 @@ class TradeExecutor:
             )
             self.database.log_error("volume", snap_skip)
             logger.info("Volume snap skipped signal %s: %s", signal_id, snap_skip)
+            _notify(
+                "risk_skipped",
+                signal.source_channel,
+                signal.raw_text,
+                snap_skip,
+                symbol=signal.symbol,
+                direction=signal.direction,
+            )
             return TradeResult(False, snap_skip, price=live_price)
         if snapped_lots is not None:
             lot_plan = snapped_lots
@@ -552,6 +604,14 @@ class TradeExecutor:
                             signal,
                             expires_at=expires_at,
                         )
+                    _notify(
+                        "pending_waiting",
+                        signal,
+                        live_price,
+                        expires_at,
+                        validation.reason,
+                        lot_plan,
+                    )
                     return TradeResult(
                         False,
                         f"Waiting for entry range until {expires_at:%H:%M}: {validation.reason}",
@@ -561,6 +621,14 @@ class TradeExecutor:
 
             self.database.update_signal_result(
                 signal_id, live_price, validation.reason, None, None, validation.reason, "failed"
+            )
+            _notify(
+                "risk_skipped",
+                signal.source_channel,
+                signal.raw_text,
+                validation.reason,
+                symbol=signal.symbol,
+                direction=signal.direction,
             )
             return TradeResult(False, validation.reason, price=live_price)
 
@@ -574,6 +642,14 @@ class TradeExecutor:
                 )
                 self.database.update_signal_result(
                     signal_id, guard_price, reason, None, None, reason, "failed"
+                )
+                _notify(
+                    "risk_skipped",
+                    signal.source_channel,
+                    signal.raw_text,
+                    reason,
+                    symbol=signal.symbol,
+                    direction=signal.direction,
                 )
                 return TradeResult(False, reason, price=guard_price)
             live_price = guard_price
@@ -620,6 +696,7 @@ class TradeExecutor:
             order_results.append(
                 {
                     "tp": tp,
+                    "lot": lot,
                     "retcode": retcode,
                     "ticket": ticket,
                     "success": success,
@@ -688,6 +765,8 @@ class TradeExecutor:
         )
         if not all_success:
             self.database.log_error("order_send", error_reason or message)
+
+        _notify("orders_placed", signal, live_price, order_results, from_pending)
 
         return TradeResult(
             any_success,
@@ -1099,10 +1178,12 @@ class TradeExecutor:
                 success = result.get("retcode") == mt5_service.SUCCESS_RETCODE
                 if success:
                     plan["closed"].add(index)
+                    _notify("partial_close", position, ticket, close_volume, level, plan["direction"])
                     results.append(
                         TradeResult(True, f"Partial close ticket {ticket} at TP {level:g}")
                     )
                 else:
+                    _notify("partial_close_failed", position, ticket, result)
                     results.append(
                         TradeResult(False, f"Partial close failed ticket {ticket}: {result.get('comment')}")
                     )

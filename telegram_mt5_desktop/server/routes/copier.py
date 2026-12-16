@@ -22,6 +22,8 @@ def _message_callback(raw_text: str, channel, message_id):
                 pass  # no running loop (e.g. during shutdown)
     except Exception as exc:
         database.log_error("message_handler", str(exc))
+        from app.services.alerts import loop_failed
+        loop_failed("message_handler", exc)
 
 
 @router.get("/status")

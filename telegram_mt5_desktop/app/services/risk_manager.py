@@ -290,8 +290,11 @@ class RiskManager:
         if self.database.get_setting(key) == today:
             return
         self.database.set_setting(key, today)
-        from app.services.notification_service import NotificationService
-        NotificationService(self.settings).send(message)
+        from app.services.alerts import emit
+        if key == "alert_drawdown":
+            emit("alert_drawdown", f"🚨 Drawdown limit\n{message}", dedupe_key=key)
+        else:
+            emit("alert_daily_loss", f"🚨 Daily loss limit\n{message}", dedupe_key=key)
 
     def _news_blackout_reason(
         self, before_minutes: int, after_minutes: int, symbol: str = ""

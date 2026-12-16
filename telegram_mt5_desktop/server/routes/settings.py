@@ -11,6 +11,12 @@ def get_settings():
 
 @router.put("/settings")
 def save_settings(body: dict):
+    previous_kill = svc.get_bool("kill_switch", False)
     for key, value in body.items():
         svc.set(key, value)
+    incoming = body.get("kill_switch")
+    turned_on = str(incoming).strip().lower() in {"1", "true", "yes", "on"}
+    if "kill_switch" in body and turned_on and not previous_kill:
+        from app.services.alerts import kill_switch_on
+        kill_switch_on()
     return {"ok": True}

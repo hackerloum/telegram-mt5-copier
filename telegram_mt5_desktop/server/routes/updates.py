@@ -15,5 +15,10 @@ def update_status():
 def update_apply():
     result = apply_update(BASE_DIR)
     if result.get("ok"):
+        try:
+            from app.services.alerts import app_stopped
+            app_stopped()
+        except Exception:
+            pass
         restart_process_soon()
     return result

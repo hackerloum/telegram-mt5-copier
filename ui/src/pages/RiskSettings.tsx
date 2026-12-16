@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
+import { toast } from "sonner";
 import { useSettings, useSaveSettings } from "@/api/queries";
+import { api } from "@/api/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,6 +15,7 @@ export default function RiskSettings() {
   const { data: settings } = useSettings();
   const save = useSaveSettings();
   const [form, setForm] = useState<Form>({});
+  const [testing, setTesting] = useState(false);
 
   useEffect(() => {
     if (settings) setForm(settings as Form);
@@ -147,12 +150,58 @@ export default function RiskSettings() {
 
       <Section title="Notifications">
         <Toggle label="Desktop notifications"  k="notifications_enabled" />
-        <Toggle label="Telegram alerts"        k="telegram_alerts_enabled" />
+        <Toggle label="Telegram alerts"        k="telegram_alerts_enabled" desc="Master switch. Each alert below is on unless you turn it off." />
         <Field  label="Telegram bot token"     k="telegram_bot_token" />
         <Field  label="Telegram chat ID"       k="telegram_alert_chat_id" />
+        <Field  label="Healthchecks ping URL"  k="heartbeat_url" />
+        <p className="text-xs text-muted-foreground md:col-span-2">
+          Pinged every 60 seconds while MT5 is connected and the Telegram listener is running.
+          Leave blank to skip. Save before sending a test; the button uses the saved token and chat id.
+        </p>
+        <Toggle label="Order filled"            k="alert_order_filled" />
+        <Toggle label="Pending order waiting"   k="alert_pending_placed" />
+        <Toggle label="Pending order filled"    k="alert_pending_filled" />
+        <Toggle label="Pending order expired"   k="alert_pending_expired" />
+        <Toggle label="Take-profit hit"         k="alert_tp_hit" />
+        <Toggle label="Stop-loss hit"           k="alert_sl_hit" />
+        <Toggle label="Break-even moved"        k="alert_breakeven" />
+        <Toggle label="Trailing stop moved"     k="alert_trailing" />
+        <Toggle label="Partial close"           k="alert_partial_close" />
+        <Toggle label="Order rejected"          k="alert_order_failed" />
+        <Toggle label="Signal not parsed"       k="alert_parse_failed" />
+        <Toggle label="Skipped by a risk rule"  k="alert_risk_skip" />
+        <Toggle label="MT5 disconnected"        k="alert_mt5_status" />
+        <Toggle label="Telegram listener down"  k="alert_telegram_status" />
+        <Toggle label="Daily loss limit"        k="alert_daily_loss" />
+        <Toggle label="Drawdown limit"          k="alert_drawdown" />
+        <Toggle label="Kill switch on"          k="alert_kill_switch" />
+        <Toggle label="Background error"        k="alert_exception" />
+        <Toggle label="App started and stopped" k="alert_lifecycle" />
         <Toggle label="Daily Telegram report"  k="daily_report_enabled"    desc="Evening summary: P/L, trades, best/worst channel, balance" />
         <Field  label="Report hour (0-23)"     k="daily_report_hour"       type="number" />
-        <Toggle label="Downtime alerts"        k="downtime_alerts_enabled" desc="Ping your Telegram if the listener dies and can't self-heal" />
+        <Toggle label="Downtime alerts"        k="downtime_alerts_enabled" desc="Also require this for the listener-down message" />
+        <div className="md:col-span-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={testing}
+            onClick={async () => {
+              setTesting(true);
+              try {
+                const res = await api.post("/alerts/test", null, { timeout: 25000 });
+                if (res.data?.ok) toast.success("Test alert sent");
+                else toast.error(res.data?.error ?? "Could not send the test alert");
+              } catch (e: unknown) {
+                toast.error(e instanceof Error ? e.message : "Could not send the test alert");
+              } finally {
+                setTesting(false);
+              }
+            }}
+          >
+            {testing ? "Sending…" : "Send test alert"}
+          </Button>
+        </div>
       </Section>
     </div>
   );
