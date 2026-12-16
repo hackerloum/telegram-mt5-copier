@@ -21,3 +21,7 @@ httpx==0.28.1
 
 # Config
 python-dotenv==1.2.2
+
+# Windows has no system timezone database. zoneinfo needs this package to
+# resolve Europe/Rome. The server still starts if the package is missing.
+tzdata==2025.2

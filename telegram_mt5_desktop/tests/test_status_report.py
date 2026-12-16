@@ -169,6 +169,51 @@ def _snapshot(**overrides):
     return base
 
 
+def test_report_uses_utc_when_rome_is_unavailable(monkeypatch):
+    import app.services.status_report as report
+
+    monkeypatch.setattr(report, "_zone", lambda: None)
+    text = "\n".join(report.format_full_report(_snapshot()))
+    assert "22:14 UTC" in text
+    assert "Rome" not in text.split("\n", 1)[0]
+    assert "Balance 10,250.00" in text
+    assert "Open positions (1)" in text
+
+
+def test_import_does_not_need_timezone_data():
+    """Windows has no system zoneinfo. Importing the report must not raise."""
+    import os
+    import subprocess
+    import sys
+
+    env = os.environ.copy()
+    env["PYTHONTZPATH"] = ""
+    env.pop("PYTHONPATH", None)
+    code = (
+        "from datetime import datetime, timezone\n"
+        "from app.services.status_report import format_full_report, note_process_start\n"
+        "note_process_start()\n"
+        "parts = format_full_report({\n"
+        "    'now': datetime(2026, 12, 16, 22, 14, tzinfo=timezone.utc),\n"
+        "    'version': '0.5.2',\n"
+        "    'positions_unavailable': True,\n"
+        "    'closed_pnl': 0,\n"
+        "    'closed_pnl_source': 'local',\n"
+        "})\n"
+        "print(parts[0].splitlines()[0])\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "22:14" in result.stdout
+
+
 def test_report_uses_live_fields_and_rome_time():
     text = "\n".join(format_full_report(_snapshot()))
     assert "23:14 Rome" in text

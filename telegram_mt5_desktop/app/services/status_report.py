@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
-ROME = ZoneInfo("Europe/Rome")
+_ZONE_UNSET = object()
+_zone_cache: object = _ZONE_UNSET
 TELEGRAM_SAFE_LIMIT = 3900
 POSITION_CAP = 8
 SIGNAL_CAP = 5
@@ -76,9 +76,9 @@ def signal_outcome(status: str, validation: str = "", error: str = "") -> tuple[
 
 def format_full_report(snapshot: dict) -> list[str]:
     """One or more Telegram messages. Each stays under the message limit."""
-    now = _as_rome(_aware(snapshot.get("now") or datetime.now(timezone.utc)))
+    now, place = _local_now(snapshot.get("now"))
     sections = [
-        _header(snapshot, now),
+        _header(snapshot, now, place),
         _connections(snapshot),
         _account(snapshot),
         _today(snapshot),
@@ -293,14 +293,14 @@ def _risk_used(database, mt5, day, connected: bool) -> tuple[float | None, str]:
     return total, note
 
 
-def _header(snapshot: dict, now: datetime) -> str:
+def _header(snapshot: dict, now: datetime, place: str) -> str:
     version = snapshot.get("version") or "unknown"
     copier = "running" if snapshot.get("copier_running") else "paused"
     kill = "ON" if snapshot.get("kill_switch") else "off"
     up = _uptime(snapshot.get("started_at"), snapshot.get("now"))
     return "\n".join(
         [
-            f"📋 Report · {now.strftime('%d %b %H:%M')} Rome",
+            f"📋 Report · {now.strftime('%d %b %H:%M')} {place}",
             f"v{version} · copier {copier} · kill switch {kill}",
             f"Up {up}",
         ]
@@ -548,9 +548,26 @@ def _aware(value: datetime | None) -> datetime | None:
     return value
 
 
-def _as_rome(value: datetime | None) -> datetime:
+def _zone():
+    """Europe/Rome when the machine has timezone data. None on a bare Windows install."""
+    global _zone_cache
+    if _zone_cache is not _ZONE_UNSET:
+        return _zone_cache
+    try:
+        from zoneinfo import ZoneInfo
+
+        _zone_cache = ZoneInfo("Europe/Rome")
+    except Exception:
+        _zone_cache = None
+    return _zone_cache
+
+
+def _local_now(value) -> tuple[datetime, str]:
     moment = _aware(value) or datetime.now(timezone.utc)
-    return moment.astimezone(ROME)
+    zone = _zone()
+    if zone is None:
+        return moment.astimezone(timezone.utc), "UTC"
+    return moment.astimezone(zone), "Rome"
 
 
 def _parse_time(value) -> datetime | None:
@@ -569,7 +586,10 @@ def _clock(value) -> str:
     moment = _parse_time(value) if not isinstance(value, datetime) else _aware(value)
     if moment is None:
         return "—"
-    return moment.astimezone(ROME).strftime("%d %b %H:%M")
+    zone = _zone()
+    if zone is None:
+        return moment.astimezone(timezone.utc).strftime("%d %b %H:%M")
+    return moment.astimezone(zone).strftime("%d %b %H:%M")
 
 
 def _plain(value) -> str:
