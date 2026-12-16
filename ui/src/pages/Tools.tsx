@@ -5,6 +5,7 @@ import {
   useUpdateStatus,
   useApplyUpdate,
   usePostponeUpdate,
+  useForceUpdateCheck,
   useSettings,
   useSaveSettings,
 } from "@/api/queries";
@@ -17,9 +18,10 @@ import { toast } from "sonner";
 export default function Tools() {
   const exportCSV = useExportCSV();
   const vpsScript = useVPSScript();
-  const { data: update, refetch, isFetching } = useUpdateStatus();
+  const { data: update } = useUpdateStatus();
   const applyUpdate = useApplyUpdate();
   const postpone = usePostponeUpdate();
+  const forceCheck = useForceUpdateCheck();
   const { data: settings } = useSettings();
   const saveSettings = useSaveSettings();
   const [result, setResult] = useState("");
@@ -110,10 +112,17 @@ export default function Tools() {
               )}
             </div>
           )}
-          {update?.error && <p className="text-xs text-destructive">{update.error}</p>}
+          {(auto?.error || update?.error) && (
+            <p className="text-xs text-destructive">{auto?.error || update?.error}</p>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={isFetching} onClick={() => refetch()}>
-              {isFetching ? "Checking…" : "Check for update"}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={forceCheck.isPending}
+              onClick={() => forceCheck.mutate()}
+            >
+              {forceCheck.isPending ? "Checking…" : "Check for update"}
             </Button>
             {auto?.pending && (
               <Button

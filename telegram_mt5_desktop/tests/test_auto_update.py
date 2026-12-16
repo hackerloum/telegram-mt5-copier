@@ -123,6 +123,37 @@ class CountdownTests(unittest.TestCase):
                     check.assert_not_called()
                     self.assertFalse(status["pending"])
 
+    def test_disabled_during_countdown_postpones(self):
+        clock = {"now": 1_000.0}
+
+        def now():
+            return clock["now"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            controller = AutoUpdateController(
+                Path(tmp),
+                check_interval=1_800,
+                countdown_seconds=300,
+                now_fn=now,
+            )
+            controller._pending_version = "0.5.5"
+            controller._pending_deadline = 1_200.0
+            with mock.patch.object(controller, "enabled", return_value=False), mock.patch.object(
+                controller, "_set_postponed_version"
+            ), mock.patch.object(controller, "_postponed_version", return_value=""):
+                status = controller.tick()
+                self.assertFalse(status["pending"])
+
+    def test_transient_failure_retries_sooner(self):
+        from app.services.auto_update import _is_transient_update_failure
+
+        self.assertTrue(
+            _is_transient_update_failure(
+                "Update postponed: an MT5 order is still in progress. Try again in a moment."
+            )
+        )
+        self.assertFalse(_is_transient_update_failure("Pre-flight import failed"))
+
 
 class PreflightAndBackupTests(unittest.TestCase):
     def test_backup_skips_secrets_and_data(self):

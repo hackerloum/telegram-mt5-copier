@@ -381,6 +381,7 @@ class MT5Service:
         sl: float,
         tp: float,
         price: float,
+        comment: str | None = None,
     ) -> dict[str, Any]:
         if mt5 is None:
             return {
@@ -420,6 +421,8 @@ class MT5Service:
         for note in notes:
             logger.info("Order %s %s: %s", direction, symbol, note)
 
+        # MT5 comments are short; keep magic as the real ownership filter.
+        order_comment = (comment or "Telegram MT5 Copier").strip()[:31] or "Telegram MT5 Copier"
         order_type = mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL
         request = {
             "action": mt5.TRADE_ACTION_DEAL,
@@ -431,7 +434,7 @@ class MT5Service:
             "tp": tp,
             "deviation": 20,
             "magic": APP_MAGIC,
-            "comment": "Telegram MT5 Copier",
+            "comment": order_comment,
             "type_time": mt5.ORDER_TIME_GTC,
             "type_filling": self._filling_from_info(info),
         }

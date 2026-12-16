@@ -75,6 +75,7 @@ DEFAULT_SETTINGS = {
     "ai_enabled": "false",
     "claude_api_key": "",
     "ai_min_score": "6",
+    "auto_update_enabled": "true",
     "telegram_proxy_enabled": "false",
     "telegram_proxy_type": "socks5",
     "telegram_proxy_host": "",

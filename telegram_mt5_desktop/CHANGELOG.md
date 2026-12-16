@@ -2,6 +2,13 @@
 
 Newest version first. The in-app Update screen shows every section newer than the version you have installed.
 
+## 0.5.5
+- Scalping flow for channels/groups: heads-up (e.g. SCALPING SETUP) arms the next levels message; does not trade alone
+- Scalp levels enter at market when price is inside the zone; wait only a few minutes if price has not reached the zone yet; skip (with alert) if price already ran past the zone toward TP1
+- When TP1 is touched (by price or a channel “TOUCH TP1 / close & breakeven” follow-up), move SL to entry on all legs of that scalp — positions stay open for later targets
+- Scalp orders keep the copier magic number and use comment `TG Copier scalp` so they stay filterable
+- Auto-update: bust GitHub CDN cache on version checks; countdown still runs with the window in the tray; install/failure alerts; faster retry when MT5 is briefly busy; Tools → Check for update arms the countdown; failures show in the banner and phone alerts
+
 ## 0.5.4
 - Reads Gold/ forex signals that use Short/Long, Zone entry ranges, Stop, and Target 1 / Target 2
 - Example: `Gold Short Zone:3681.6-3691.7` with `Stop:` and `Target 1:` lines now place as XAUUSD SELL pending
