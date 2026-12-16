@@ -35,8 +35,25 @@ def local_version(base_dir: Path) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
+def _cache_busted(url: str) -> str:
+    """Bypass CDN/browser caches so a just-pushed VERSION is visible quickly.
+
+    raw.githubusercontent.com serves VERSION with max-age=300; without a bust,
+    an install can sit on a stale 'no update' result for several minutes.
+    """
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}t={int(time.time())}"
+
+
 def _http_text(url: str, timeout: int = 12) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": "tg-mt5-copier"})
+    request = urllib.request.Request(
+        _cache_busted(url),
+        headers={
+            "User-Agent": "tg-mt5-copier",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+        },
+    )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.read().decode("utf-8")
 

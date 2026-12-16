@@ -334,6 +334,29 @@ export const useUpdateStatus = () =>
     retry: false,
   });
 
+export const useForceUpdateCheck = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post("/updates/check").then((r) => r.data as UpdateStatus),
+    onSuccess: (data) => {
+      qc.setQueryData(["update-status"], data);
+      if (data?.auto?.pending) {
+        toast.success(
+          `Update ${data.auto.target_version || data.latest} armed — auto-install countdown started`
+        );
+      } else if (data?.update_available) {
+        toast.info(`Update ${data.latest} available`);
+      } else if (data?.error) {
+        toast.error(data.error);
+      } else {
+        toast.success("You are on the latest version");
+      }
+    },
+    onError: (e: unknown) => toast.error(errMsg(e)),
+  });
+};
+
 async function reloadUpdatedScreens() {
   let sawRestart = false;
   for (let attempt = 0; attempt < 40; attempt++) {

@@ -17,6 +17,9 @@ from app.services.alert_format import (
     format_partial_close,
     format_pending_expired,
     format_pending_waiting,
+    format_scalp_breakeven,
+    format_scalp_setup,
+    format_scalp_skipped,
     format_skipped,
     format_stop_moved,
 )
@@ -187,6 +190,81 @@ def risk_skipped(channel, raw_text: str, reason: str, symbol=None, direction=Non
 
 def breakeven_moved(position: dict, new_sl: float) -> None:
     _stop_moved("be", "alert_breakeven", position, new_sl)
+
+
+def scalp_setup(channel, direction, symbol, expires_at, raw_text: str) -> None:
+    until = expires_at.strftime("%H:%M") if hasattr(expires_at, "strftime") else str(expires_at)
+    emit(
+        "alert_lifecycle",
+        format_scalp_setup(
+            channel=channel,
+            direction=direction,
+            symbol=symbol,
+            until=until,
+            raw_text=raw_text,
+        ),
+        dedupe_key=f"scalp-setup:{channel}:{direction}:{symbol}:{until}",
+    )
+
+
+def scalp_waiting(signal, live_price, expires_at) -> None:
+    until = expires_at.strftime("%H:%M") if hasattr(expires_at, "strftime") else str(expires_at)
+    emit(
+        "alert_pending_placed",
+        "\n".join(
+            [
+                f"⚡ Scalp waiting · {signal.source_channel or ''}".strip(),
+                f"{signal.symbol} {signal.direction} · live {live_price:g}",
+                f"Zone {signal.entry_low:g}–{signal.entry_high:g} · until {until}",
+            ]
+        ),
+    )
+
+
+def scalp_entered(signal, price, orders: list[dict]) -> None:
+    tickets = [
+        str(order.get("ticket"))
+        for order in orders
+        if order.get("success") and order.get("ticket")
+    ]
+    emit(
+        "alert_order_filled",
+        "\n".join(
+            [
+                f"⚡ Scalp entered · {signal.source_channel or ''}".strip(),
+                f"{signal.symbol} {signal.direction} @ {price:g}",
+                f"SL {signal.sl:g} · tickets {', '.join(tickets) or '—'}",
+            ]
+        ),
+    )
+
+
+def scalp_skipped(signal, live_price, reason: str) -> None:
+    emit(
+        "alert_risk_skip",
+        format_scalp_skipped(
+            channel=signal.source_channel,
+            symbol=signal.symbol,
+            direction=signal.direction,
+            live_price=live_price,
+            reason=reason,
+        ),
+        dedupe_key=f"scalp-skip:{signal.source_channel}:{reason}",
+    )
+
+
+def scalp_breakeven(channel, symbol, direction, count: int, reason: str) -> None:
+    emit(
+        "alert_breakeven",
+        format_scalp_breakeven(
+            channel=channel,
+            symbol=symbol,
+            direction=direction,
+            count=count,
+            reason=reason,
+        ),
+        dedupe_key=f"scalp-be:{channel}:{symbol}:{count}:{_short(reason)}",
+    )
 
 
 def trailing_moved(position: dict, new_sl: float) -> None:
@@ -404,6 +482,28 @@ def update_available(*, current: str, latest: str, changes: list | None, minutes
         "alert_lifecycle",
         "\n".join(lines),
         dedupe_key=f"update-available:{latest}",
+    )
+
+
+def update_installing(version: str) -> bool:
+    return emit(
+        "alert_lifecycle",
+        f"⬇️ Installing update {version}\n"
+        "The app will restart when the copy finishes. Open positions stay in MT5.",
+        dedupe_key=f"update-installing:{version}",
+    )
+
+
+def update_failed(detail: str) -> bool:
+    text = (detail or "Update failed").strip()
+    if len(text) > 400:
+        text = text[:399] + "…"
+    return emit(
+        "alert_lifecycle",
+        "🔴 Automatic update failed\n"
+        f"{text}\n"
+        "Will retry. You can also open Tools → Update now. Open positions stayed in MT5.",
+        dedupe_key=f"update-failed:{_short(text)}",
     )
 
 

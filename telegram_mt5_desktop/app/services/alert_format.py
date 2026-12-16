@@ -265,6 +265,37 @@ def format_skipped(*, channel, reason: str, raw_text: str, symbol=None, directio
     return "\n".join(lines)
 
 
+def format_scalp_setup(*, channel, direction, symbol, until, raw_text: str) -> str:
+    lines = [
+        _header("⚡", "Scalp setup", channel),
+        f"{symbol or '?'} {direction or '?'}",
+        f"Waiting for levels · expires {until}",
+        f"“{snippet(raw_text)}”",
+    ]
+    return "\n".join(lines)
+
+
+def format_scalp_skipped(*, channel, symbol, direction, live_price, reason: str) -> str:
+    return "\n".join(
+        [
+            _header("⚡", "Scalp skipped", channel),
+            f"{symbol} {direction} · live {num(live_price)}",
+            reason,
+        ]
+    )
+
+
+def format_scalp_breakeven(*, channel, symbol, direction, count: int, reason: str) -> str:
+    return "\n".join(
+        [
+            _header("⚡", "Scalp break-even", channel),
+            f"{symbol} {direction} · {count} position(s)",
+            "SL → entry on all legs (positions kept open)",
+            reason,
+        ]
+    )
+
+
 def format_status(
     *,
     mt5_connected: bool,

@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime, timedelta
+from unittest import mock
 
 from pathlib import Path
 import tempfile
@@ -70,6 +71,33 @@ class UpdateTests(unittest.TestCase):
         self.assertTrue(versions_differ("0.2.0", "0.3.0"))
         self.assertFalse(versions_differ("0.2.0", ""))
         self.assertTrue(versions_differ("", "0.2.0"))
+
+    def test_http_fetch_sends_cache_bust(self):
+        from app.services import updater as updater_mod
+
+        captured = {}
+
+        class _Resp:
+            def read(self):
+                return b"0.5.5\n"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(request, timeout=12):
+            captured["url"] = request.full_url
+            captured["headers"] = dict(request.header_items())
+            return _Resp()
+
+        with mock.patch.object(updater_mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            version = updater_mod.fetch_remote_version()
+        self.assertEqual(version, "0.5.5")
+        self.assertIn("t=", captured["url"])
+        headers = {key.lower(): value for key, value in captured["headers"].items()}
+        self.assertEqual(headers.get("cache-control"), "no-cache")
 
     def test_parse_changelog_sections(self):
         text = """# Copier updates

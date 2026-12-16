@@ -1,4 +1,8 @@
-"""Background auto-update: periodic check, 5-minute countdown, postpone."""
+"""Background auto-update: periodic check, 5-minute countdown, postpone.
+
+The countdown and install run in the FastAPI process, so they continue while
+the desktop window is closed to the tray.
+"""
 from __future__ import annotations
 
 import logging
@@ -10,6 +14,9 @@ logger = logging.getLogger("telegram_mt5_copier.auto_update")
 
 CHECK_INTERVAL_SECONDS = 30 * 60
 COUNTDOWN_SECONDS = 5 * 60
+# After a transient failure (MT5 busy, brief lock), retry sooner than a full
+# 5-minute countdown so the update still lands without looking "stuck".
+RETRY_AFTER_FAILURE_SECONDS = 60
 SETTING_ENABLED = "auto_update_enabled"
 SETTING_POSTPONED = "auto_update_postponed_version"
 
@@ -23,11 +30,13 @@ class AutoUpdateController:
         *,
         check_interval: float = CHECK_INTERVAL_SECONDS,
         countdown_seconds: float = COUNTDOWN_SECONDS,
+        retry_after_failure: float = RETRY_AFTER_FAILURE_SECONDS,
         now_fn=None,
     ):
         self.base_dir = Path(base_dir)
         self.check_interval = float(check_interval)
         self.countdown_seconds = float(countdown_seconds)
+        self.retry_after_failure = float(retry_after_failure)
         self._now = now_fn or time.time
         self._lock = threading.RLock()
         self._last_check_at = 0.0
@@ -39,6 +48,7 @@ class AutoUpdateController:
         self._last_error = ""
         self._alerted_version = ""
         self._started = False
+        self._failure_streak = 0
 
     def enabled(self) -> bool:
         try:
@@ -86,6 +96,7 @@ class AutoUpdateController:
                 "check_interval_seconds": int(self.check_interval),
                 "countdown_seconds": int(self.countdown_seconds),
                 "error": self._last_error,
+                "failure_streak": self._failure_streak,
             }
 
     def tick(self) -> dict:
@@ -94,6 +105,8 @@ class AutoUpdateController:
             if self._applying:
                 return self.status()
             if self._pending_version:
+                if not self.enabled():
+                    return self.postpone("auto-update turned off")
                 if self._now() >= self._pending_deadline:
                     return self._begin_apply_locked(reason="countdown finished")
                 return self.status()
@@ -109,7 +122,9 @@ class AutoUpdateController:
 
     def force_check(self) -> dict:
         with self._lock:
-            self._run_check_locked(clear_postpone=False)
+            # Manual "Check for update" should arm the countdown when auto is on,
+            # even if the user said Not now earlier in this cycle.
+            self._run_check_locked(clear_postpone=True)
             return self.status()
 
     def postpone(self, reason: str = "not now") -> dict:
@@ -120,6 +135,7 @@ class AutoUpdateController:
                 self._set_postponed_version(version)
             self._clear_pending_locked()
             self._last_error = ""
+            self._failure_streak = 0
             logger.info("Auto-update postponed (%s) for %s until next check", reason, version or "none")
             return self.status()
 
@@ -141,8 +157,11 @@ class AutoUpdateController:
         except Exception as exc:
             self._last_error = str(exc)
             logger.exception("Auto-update check failed")
+            self._alert_failure(f"Update check failed: {exc}")
             return
         self._last_error = str(info.get("error") or "")
+        if self._last_error and not info.get("update_available"):
+            logger.warning("Update check error: %s", self._last_error)
         if not info.get("update_available"):
             self._clear_pending_locked()
             return
@@ -159,8 +178,15 @@ class AutoUpdateController:
         self._pending_current = str(info.get("current") or "")
         self._pending_changes = list(info.get("changes") or [])
         self._pending_deadline = self._now() + self.countdown_seconds
+        self._failure_streak = 0
         self._set_postponed_version("")
         self._notify_pending_locked()
+        logger.info(
+            "Auto-update armed: %s -> %s in %.0fs",
+            self._pending_current,
+            latest,
+            self.countdown_seconds,
+        )
 
     def _notify_pending_locked(self) -> None:
         if self._alerted_version == self._pending_version:
@@ -188,10 +214,18 @@ class AutoUpdateController:
     def _begin_apply_locked(self, *, reason: str) -> dict:
         if self._applying:
             return self.status()
+        if not self.enabled() and reason == "countdown finished":
+            return self.postpone("auto-update turned off")
         target = self._pending_version
         self._applying = True
         self._last_error = ""
         logger.info("Auto-update applying (%s) -> %s", reason, target or "latest")
+        try:
+            from app.services.alerts import update_installing
+
+            update_installing(target or "latest")
+        except Exception:
+            logger.exception("Could not send update-installing alert")
 
         def _run() -> None:
             try:
@@ -200,12 +234,32 @@ class AutoUpdateController:
 
                 result = apply_update(self.base_dir)
                 if not result.get("ok"):
+                    message = str(result.get("message") or "Update failed")
+                    transient = _is_transient_update_failure(message)
                     with self._lock:
                         self._applying = False
-                        self._last_error = str(result.get("message") or "Update failed")
-                        # Keep offering; restart countdown so they are not stuck.
+                        self._last_error = message
+                        self._failure_streak += 1
+                        # Keep offering; retry sooner on transient failures so
+                        # a busy MT5 queue does not look like a dead countdown.
                         if self._pending_version:
-                            self._pending_deadline = self._now() + self.countdown_seconds
+                            delay = (
+                                self.retry_after_failure
+                                if transient
+                                else self.countdown_seconds
+                            )
+                            self._pending_deadline = self._now() + delay
+                    logger.error(
+                        "Auto-update apply failed (streak=%s, retry_in=%.0fs): %s",
+                        self._failure_streak,
+                        self.retry_after_failure if transient else self.countdown_seconds,
+                        message,
+                    )
+                    try:
+                        database.log_error("auto_update", message)
+                    except Exception:
+                        pass
+                    self._alert_failure(message)
                     return
                 try:
                     database.set_setting("copier_autostart", "true")
@@ -223,9 +277,39 @@ class AutoUpdateController:
                 with self._lock:
                     self._applying = False
                     self._last_error = str(exc)
+                    self._failure_streak += 1
+                    if self._pending_version:
+                        self._pending_deadline = self._now() + self.retry_after_failure
+                self._alert_failure(f"Update crashed: {exc}")
 
         threading.Thread(target=_run, name="auto-update-apply", daemon=True).start()
         return self.status()
+
+    def _alert_failure(self, message: str) -> None:
+        try:
+            from app.services.alerts import update_failed
+
+            update_failed(message)
+        except Exception:
+            logger.exception("Could not send update-failed alert")
+
+
+def _is_transient_update_failure(message: str) -> bool:
+    text = (message or "").lower()
+    return any(
+        marker in text
+        for marker in (
+            "mt5 order is still in progress",
+            "postponed",
+            "try again",
+            "busy",
+            "locked",
+            "being used by another process",
+            "permission denied",
+            "winerror 32",
+            "winerror 5",
+        )
+    )
 
 
 _controller: AutoUpdateController | None = None

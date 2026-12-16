@@ -205,6 +205,13 @@ async def _automation_loop():
                 await loop.run_in_executor(
                     None, lambda: _protect_after_first_tp(mt5.app_positions())
                 )
+
+            # Scalps: BE all legs when TP1 is touched by price (do not close).
+            scalp_results = await loop.run_in_executor(
+                None, executor.process_scalp_tp1_breakeven
+            )
+            for result in scalp_results:
+                await ws_manager.broadcast({"type": "signal", "text": result.message})
         except Exception as exc:
             database.log_error("automation_loop", str(exc))
             from app.services.alerts import loop_failed

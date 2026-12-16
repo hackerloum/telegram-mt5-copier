@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from server.deps import settings as svc
+from server.deps import BASE_DIR, settings as svc
 
 router = APIRouter()
 
@@ -19,4 +19,9 @@ def save_settings(body: dict):
     if "kill_switch" in body and turned_on and not previous_kill:
         from app.services.alerts import kill_switch_on
         kill_switch_on()
+    if "auto_update_enabled" in body:
+        from app.services.auto_update import get_controller
+
+        # Keep the controller in sync (postpone any armed countdown when off).
+        get_controller(BASE_DIR).set_enabled(svc.get_bool("auto_update_enabled", True))
     return {"ok": True}
