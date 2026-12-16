@@ -218,12 +218,10 @@ class NotificationService:
             else:
                 grouped.append((token, chat_id, [text]))
         for token, chat_id, parts in grouped:
-            self._pace()
-            text = "\n\n".join(parts)
-            if len(text) > 4000:
-                text = text[:3999] + "…"
-            self.deliver(token, chat_id, text)
-            self._last_sent = self._clock()
+            for text in _chunks_within(parts, 4000):
+                self._pace()
+                self.deliver(token, chat_id, text)
+                self._last_sent = self._clock()
 
     def _pace(self) -> None:
         if self._last_sent <= 0:
@@ -231,6 +229,26 @@ class NotificationService:
         wait = MIN_SEND_INTERVAL_SEC - (self._clock() - self._last_sent)
         if wait > 0:
             self._sleep(wait)
+
+
+def _chunks_within(parts: list[str], limit: int) -> list[str]:
+    """Join short alerts, but never glue them into a message Telegram would reject."""
+    chunks: list[str] = []
+    bucket: list[str] = []
+    size = 0
+    for part in parts:
+        text = part if len(part) <= limit else part[: limit - 1] + "…"
+        extra = len(text) + (2 if bucket else 0)
+        if bucket and size + extra > limit:
+            chunks.append("\n\n".join(bucket))
+            bucket = [text]
+            size = len(text)
+        else:
+            bucket.append(text)
+            size += extra
+    if bucket:
+        chunks.append("\n\n".join(bucket))
+    return chunks
 
 
 def _retry_after(exc: urllib.error.HTTPError) -> float | None:

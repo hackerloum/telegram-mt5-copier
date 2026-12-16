@@ -72,7 +72,10 @@ class BotPoller:
                     logger.exception("Bot command failed")
                     continue
                 if reply:
-                    self.sender.send(reply)
+                    parts = reply if isinstance(reply, (list, tuple)) else [reply]
+                    for part in parts:
+                        if part:
+                            self.sender.send(str(part))
 
     def _get_updates(self, token: str, offset, timeout: int) -> list[dict]:
         params = {"timeout": timeout, "allowed_updates": json.dumps(["message"])}

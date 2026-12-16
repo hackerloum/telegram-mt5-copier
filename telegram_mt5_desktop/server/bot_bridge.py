@@ -2,36 +2,24 @@
 
 from __future__ import annotations
 
-from app.services.alert_format import format_positions, format_status
+from app.services.alert_format import format_positions
+from app.services.status_report import collect_snapshot, format_full_report
 
 
 class CopierActions:
-    def status_text(self) -> str:
-        from server.deps import database, mt5, telegram
-        from server.routes.copier import _copier_should_run
-
-        account = mt5.account_info() if mt5.connected else None
-        balance = float(account.get("balance") or 0.0) if account else 0.0
-        equity = float(account.get("equity") or 0.0) if account else 0.0
-        pnl = None
-        if mt5.connected:
-            try:
-                pnl = mt5.live_app_pnl()
-            except Exception:
-                pnl = None
-        if pnl is None:
-            pnl = database.todays_local_pnl()
-        positions = mt5.app_positions() if mt5.connected else []
-        return format_status(
-            mt5_connected=bool(mt5.connected and account),
-            telegram_running=bool(telegram.running),
-            telegram_ready=bool(telegram.ready),
-            copier_running=bool(_copier_should_run),
-            balance=balance,
-            equity=equity,
-            pnl=float(pnl or 0.0),
-            open_count=len(positions),
-        )
+    def status_text(self) -> list[str]:
+        try:
+            snapshot = collect_snapshot()
+        except Exception:
+            snapshot = {
+                "mt5_connected": False,
+                "mt5_error": "report could not be read",
+                "positions_unavailable": True,
+                "closed_pnl": 0.0,
+                "closed_pnl_source": "local",
+                "error_window": "in the last hour",
+            }
+        return format_full_report(snapshot)
 
     def positions_text(self) -> str:
         from server.deps import mt5
