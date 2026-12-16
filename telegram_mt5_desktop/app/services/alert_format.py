@@ -42,7 +42,7 @@ RETCODE_MEANING = {
 HELP_TEXT = "\n".join(
     [
         "ℹ️ Commands",
-        "/status — connections, balance, equity, today's P/L, open copier positions",
+        "/status, status, report, or /report — full snapshot (account, today, open trades, pending, recent signals)",
         "/positions — open positions for this copier",
         "/pause — stop copying",
         "/resume — start copying",

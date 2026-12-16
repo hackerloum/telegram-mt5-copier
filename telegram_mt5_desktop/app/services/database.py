@@ -460,6 +460,34 @@ class Database:
             )
             self._conn.commit()
 
+    def recent_errors(self, since: str | None = None, limit: int = 20) -> list[sqlite3.Row]:
+        """Newest errors first. `since` is a UTC `YYYY-MM-DD HH:MM:SS` timestamp."""
+        with self._lock:
+            if since:
+                return list(
+                    self._conn.execute(
+                        """
+                        SELECT context, message, created_at
+                        FROM errors
+                        WHERE created_at >= ?
+                        ORDER BY id DESC
+                        LIMIT ?
+                        """,
+                        (since, int(limit)),
+                    ).fetchall()
+                )
+            return list(
+                self._conn.execute(
+                    """
+                    SELECT context, message, created_at
+                    FROM errors
+                    ORDER BY id DESC
+                    LIMIT ?
+                    """,
+                    (int(limit),),
+                ).fetchall()
+            )
+
     def cancel_pending_signal(self, signal_id: int, reason: str = "Cancelled by user") -> None:
         with self._lock:
             self._conn.execute(

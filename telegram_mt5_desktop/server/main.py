@@ -14,6 +14,9 @@ from server.routes.alerts import router as alerts_router
 from server.deps import telegram, mt5, executor, database, settings as svc, BASE_DIR
 from app.services.notification_service import NotificationService
 from app.services.order_safety import is_app_magic
+from app.services.status_report import note_process_start
+
+note_process_start()
 
 notifier = NotificationService(svc)
 

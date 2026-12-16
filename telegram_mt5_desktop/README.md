@@ -330,7 +330,7 @@ URL empty, and the master Telegram switch left as you last saved it.
 1. Create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy the token. Do not commit it.
 2. Send `/start` to that bot. Your private chat id is the numeric id from [@userinfobot](https://t.me/userinfobot).
 3. In **Risk Settings**, turn on **Telegram alerts**, paste the token and chat id, leave the per-alert switches on, click **Save**, then **Send test alert**.
-4. From that same chat only: `/status`, `/positions`, `/pause`, `/resume`, `/help`. Any other chat is ignored.
+4. From that same chat only: `status` or `report` (also `/status` and `/report`) for a full snapshot, plus `/positions`, `/pause`, `/resume`, `/help`. Any other chat is ignored.
 
 Alerts are queued on a background thread, retried with backoff, grouped when they burst, and identical problem alerts are sent at most once every 10 minutes. Send failures are logged.
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.services.alert_format import HELP_TEXT
+from app.services.status_report import is_full_report
 
 
 def same_chat(left, right) -> bool:
@@ -26,14 +27,13 @@ def handle_update(update: dict, allowed_chat_id, actions) -> str | None:
     message = update.get("message") or update.get("edited_message") or {}
     chat = message.get("chat") or {}
     text = str(message.get("text") or "")
+    report = is_full_report(text)
     command = command_name(text)
-    if not command.startswith("/"):
+    if not report and not command.startswith("/"):
         return None
     if not same_chat(chat.get("id"), allowed_chat_id):
         return None
-    if command in {"/help", "/start"}:
-        return HELP_TEXT
-    if command == "/status":
+    if report:
         return actions.status_text()
     if command == "/positions":
         return actions.positions_text()

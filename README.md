@@ -100,7 +100,7 @@ Set this up on the VPS after the app is installed:
 1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot`, and copy the bot token.
 2. Open the new bot and send `/start`. Then open [@userinfobot](https://t.me/userinfobot) and copy your numeric id. That id is the chat id for a private chat with your bot. Use a group id only if you added the bot to a group.
 3. In the copier, open **Risk Settings**. Turn on **Telegram alerts**. Paste the bot token and chat id. Leave the individual alert switches on (they default to on). Click **Save**, then **Send test alert**. The phone should show “Test alert”.
-4. Commands, accepted only from that chat id: `/status`, `/positions`, `/pause`, `/resume`, `/help`.
+4. Commands, accepted only from that chat id: `status` or `report` (also `/status` and `/report`) for a full snapshot, plus `/positions`, `/pause`, `/resume`, `/help`.
 
 ### If the VPS or the app dies
 
