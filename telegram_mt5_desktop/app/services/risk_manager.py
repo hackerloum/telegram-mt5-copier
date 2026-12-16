@@ -31,6 +31,9 @@ class RiskManager:
         risk = self.settings.all_risk_settings()
         lot = risk["default_lot"] if lot is None else lot
         tp_levels = signal.tp_levels or [signal.tp]
+        # Only the protected heads-up order has no broker target yet.
+        if getattr(signal, "instant_scalp", False) and signal.is_scalp and tp_levels == [0]:
+            tp_levels = []
 
         if risk["kill_switch"]:
             return ValidationResult(False, "Kill switch is enabled", lot)

@@ -1,8 +1,12 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import json
 import logging
+import math
+import re
 import threading
 
+from app.models.signal import Signal
 from app.models.trade_result import TradeResult
 from app.services.order_safety import (
     APP_MAGIC,
@@ -12,6 +16,7 @@ from app.services.order_safety import (
     normalize_volume,
     prices_close,
 )
+from app.services.signal_parser import SignalParser
 from app.services.scalp import (
     PENDING_TTL as SCALP_PENDING_TTL,
     SCALP_ORDER_COMMENT,
@@ -78,6 +83,8 @@ class TradeExecutor:
         self._partial_close_plans: dict[int, dict] = database.load_partial_plans()
         self._scalps = ScalpMemory()
         self._lock = threading.Lock()
+        self._message_lock = threading.Lock()
+        self._scalps_loaded = False
         self._reload_open_scalps()
 
     def _remember_partial(self, ticket: int, plan: dict) -> None:
@@ -91,6 +98,12 @@ class TradeExecutor:
         self.database.delete_partial_plan(ticket)
 
     def handle_message(self, raw_text: str, channel: str | None, message_id: int | None):
+        with self._message_lock:
+            if not self._scalps_loaded:
+                self._reload_open_scalps()
+            return self._dispatch_message(raw_text, channel, message_id)
+
+    def _dispatch_message(self, raw_text, channel, message_id):
         # Scalp management follow-ups (TP1 / close & breakeven) must run before
         # the chatter filter, which would otherwise drop messages containing
         # "closed" / "hit tp".
@@ -98,6 +111,9 @@ class TradeExecutor:
         if managed is not None:
             return managed
 
+        attached = self._attach_scalp_levels(raw_text, channel, message_id)
+        if attached is not None:
+            return attached
         heads = self._handle_scalp_heads_up(raw_text, channel, message_id)
         if heads is not None:
             return heads
@@ -316,6 +332,8 @@ class TradeExecutor:
         trades = list(self.database.trades_for_signal(int(existing["id"])))
         if not any(row["status"] == "success" and row["order_ticket"] for row in trades):
             return None
+        if any(row["scalp_levels"] is not None for row in trades):
+            return TradeResult(False, "Duplicate instant scalp ignored")
         positions = {
             int(position["ticket"]): position for position in self.mt5.app_positions()
         }
@@ -477,7 +495,7 @@ class TradeExecutor:
             signal.tp = 0.0
             signal.tp_levels = []
 
-        tp_levels = self._tp_levels_for_signal(signal, profile)
+        tp_levels = [0.0] if signal.instant_scalp else self._tp_levels_for_signal(signal, profile)
         lot_plan = self._lot_plan(profile, len(tp_levels))
         risk_settings = self.risk.settings.all_risk_settings()
 
@@ -635,6 +653,8 @@ class TradeExecutor:
         risk_plan, risk_skip = self._risk_percent_lot_plan(
             signal, live_price, len(tp_levels), risk_settings
         )
+        if signal.instant_scalp and risk_settings.get("risk_percent", 0) > 0 and not risk_plan:
+            risk_skip = risk_skip or "Scalp skipped: cannot calculate risk-sized lot"
         if risk_skip:
             self.database.update_signal_result(
                 signal_id, live_price, risk_skip, None, None, risk_skip, "failed"
@@ -765,7 +785,7 @@ class TradeExecutor:
         # BUY fills below the level, SELL fills above it. Guarded so a buffered
         # TP can never cross the live price.
         tp_buffer = float(risk_settings.get("tp_buffer", 0.0) or 0.0)
-        if tp_buffer > 0:
+        if tp_buffer > 0 and not signal.is_scalp:
             if signal.direction == "BUY":
                 tp_levels = [
                     (tp - tp_buffer) if (tp - tp_buffer) > live_price else tp
@@ -785,6 +805,23 @@ class TradeExecutor:
             tp_levels = [tp_levels[-1]]
             lot_plan = [sum(lot_plan)]
 
+        partial_levels = original_tp_levels
+        if signal.is_scalp:
+            # MT5 closes a leg automatically at its broker TP. Reserve the
+            # first target for BE even on standalone multi-leg scalps.
+            buy = signal.direction == "BUY"
+            partial_levels = sorted({
+                level for level in original_tp_levels
+                if (level > signal.tp if buy else level < signal.tp)
+            }, reverse=not buy)
+            exit_tp = partial_levels[-1] if partial_levels else 0.0
+            tp_levels = [level if level in partial_levels else exit_tp for level in tp_levels]
+
+        # Broker stop adjustments can populate tp_levels with a zero
+        # placeholder. Keep "awaiting levels" independent of that detail.
+        scalp_levels = None
+        if signal.is_scalp:
+            scalp_levels = json.dumps([] if signal.instant_scalp else signal.tp_levels)
         order_comment = SCALP_ORDER_COMMENT if signal.is_scalp else None
         order_results = []
         for tp, lot in zip(tp_levels, lot_plan):
@@ -811,10 +848,10 @@ class TradeExecutor:
                     "raw": result,
                 }
             )
-            if execution_mode == "partial_close" and success and ticket and len(original_tp_levels) > 1:
+            if execution_mode == "partial_close" and success and ticket and len(partial_levels) > 1:
                 self._remember_partial(int(ticket), {
                     "direction": signal.direction,
-                    "levels": original_tp_levels,
+                    "levels": partial_levels,
                     "closed": set(),
                     "initial_lot": lot,
                 })
@@ -829,6 +866,7 @@ class TradeExecutor:
                 retcode,
                 ticket,
                 "success" if success else "failed",
+                scalp_levels=scalp_levels,
             )
 
         success_count = sum(1 for result in order_results if result["success"])
@@ -883,7 +921,7 @@ class TradeExecutor:
                 for result in order_results
                 if result["success"] and result["ticket"]
             ]
-            tp1 = float(original_tp_levels[0]) if original_tp_levels else float(signal.tp or 0)
+            tp1 = float(signal.tp or 0)
             self._scalps.track_open(
                 signal_id,
                 channel=signal.source_channel,
@@ -905,6 +943,133 @@ class TradeExecutor:
             raw_result=str([result["raw"] for result in order_results]),
         )
 
+    def _waiting_scalps(self, channel):
+        rows = self.database.waiting_scalps(channel)
+        if not rows:
+            return []
+        # Keep matching while the actual position is open. After a stop-out,
+        # consume late levels during the original 15-minute setup window.
+        open_tickets = {p["ticket"] for p in self.mt5.app_positions()}
+        return [r for r in rows if r["recent"] or r["order_ticket"] in open_tickets]
+
+    def _instant_entry(self, raw_text, channel, message_id, direction, symbol):
+        signal = Signal(raw_text, direction, symbol, 0, 0, source_channel=channel,
+                        telegram_message_id=message_id, is_scalp=True, instant_scalp=True)
+        self._apply_symbol_mapping(signal)
+        profile = self.database.get_channel_profile(channel)
+        if profile and (profile["disable_sl"] or profile["reverse_signal"]):
+            return TradeResult(False, "Instant scalp requires SL enabled and normal direction")
+        if not self.mt5.connected and not self.mt5.initialize():
+            return TradeResult(False, "Scalp skipped: MT5 unavailable")
+        if any(row["symbol"] == signal.symbol and row["direction"] == direction
+               for row in self._waiting_scalps(channel)):
+            return TradeResult(False, "Scalp already awaiting levels")
+        tick = self.mt5.symbol_tick(signal.symbol)
+        info = self.mt5.symbol_info(signal.symbol)
+        if not tick or not info:
+            return TradeResult(False, "Scalp skipped: missing quote or symbol data")
+        price = float(tick["ask" if direction == "BUY" else "bid"])
+        if not math.isfinite(price) or price <= 0:
+            return TradeResult(False, "Scalp skipped: invalid quote")
+        try:
+            atr = self.mt5.atr(signal.symbol)
+        except Exception:
+            logger.warning("Scalp ATR unavailable; using price fallback", exc_info=True)
+            atr = None
+        distance = 1.5 * atr if atr and atr > 0 and math.isfinite(atr) else price * 0.0025
+        if symbol.startswith("XAU"):
+            distance = max(distance, 5.0)
+        signal.sl = round(price + (-distance if direction == "BUY" else distance), info["digits"])
+        if signal.sl <= 0 or signal.sl == price:
+            return TradeResult(False, "Scalp skipped: no valid protective stop")
+        signal_id = self.database.log_signal(
+            channel, message_id, raw_text, signal.summary(), price,
+            "Instant scalp pending validation", None, None, None, "pending",
+        )
+        return self._validate_and_execute(signal_id, signal, allow_pending=False)
+
+    def _attach_scalp_levels(self, raw_text, channel, message_id):
+        if not channel or not SignalParser.SL_RE.search(raw_text):
+            return None
+        rows = self._waiting_scalps(channel)
+        if not rows:
+            return None
+        text = raw_text
+        # A levels-only continuation can inherit exactly one unambiguous setup.
+        bare = re.match(r"^\s*(?:ENTRY|ZONE|SL)\b", text, re.I)
+        if bare and len(rows) == 1 and not re.search(r"\b(?:BUY|SELL|SHORT|LONG)\b", text, re.I):
+            text = f"{rows[0]['direction']} {rows[0]['symbol']} {text}"
+        try:
+            signal = self.parser.parse(text, channel, message_id)
+        except ValueError:
+            return TradeResult(False, "Unclear scalp levels; protective stop retained")
+        if text != raw_text:
+            signal.symbol = rows[0]["symbol"]
+        else:
+            self._apply_symbol_mapping(signal)
+        row = next((r for r in rows if r["symbol"] == signal.symbol
+                    and r["direction"] == signal.direction), None)
+        if row is None:
+            return None
+        if message_id != row["telegram_message_id"] and self.database.is_duplicate_signal(channel, message_id):
+            return TradeResult(False, "Duplicate levels ignored")
+        if message_id is not None and row["telegram_message_id"] is not None:
+            if message_id < row["telegram_message_id"]:
+                return TradeResult(False, "Ignoring levels older than the scalp")
+        ticket = row["order_ticket"]
+        position = next((p for p in self.mt5.app_positions() if p["ticket"] == ticket
+                         and p["symbol"] == signal.symbol and is_app_magic(p["magic"])
+                         and p["type"] == (0 if signal.direction == "BUY" else 1)), None)
+        if not position:
+            return TradeResult(False, "Scalp position unavailable; no replacement order")
+        buy = signal.direction == "BUY"
+        entry = float(position["price_open"])
+        tick = self.mt5.symbol_tick(signal.symbol)
+        if not tick or not signal.sl or not all(math.isfinite(v) for v in [signal.sl, *signal.tp_levels]):
+            return TradeResult(False, "Invalid scalp quote or levels")
+        live = float(tick["bid" if buy else "ask"])
+        if not math.isfinite(live) or live <= 0:
+            return TradeResult(False, "Invalid scalp quote")
+        if (signal.sl >= live if buy else signal.sl <= live):
+            return TradeResult(False, "Scalp SL already crossed; protective stop retained")
+        tp1 = signal.tp
+        touched = tp1_touched(signal.direction, live, tp1)
+        # Never increase the risk used for sizing, or undo a trailing stop.
+        tighter = max if buy else min
+        sl = tighter(signal.sl, float(position["sl"] or signal.sl))
+        if touched and (live > entry if buy else live < entry):
+            sl = tighter(sl, entry)
+        # One ticket has one broker TP. TP1 is exclusively a BE trigger.
+        later = sorted({v for v in signal.tp_levels
+                        if (v > max(entry, live, tp1) if buy else v < min(entry, live, tp1))},
+                       reverse=not buy)
+        tp = later[-1] if later else 0
+        profile = self.database.get_channel_profile(channel)
+        if profile and profile["disable_tp"]:
+            tp = 0
+        result = self.mt5.modify_position_sltp(ticket, sl, tp, tighten_only=True)
+        if result.get("retcode") not in (self.mt5.SUCCESS_RETCODE, 10025):
+            reason = f"Scalp modification failed: {result.get('comment')}"
+            _notify("order_rejected", signal, live, reason)
+            return TradeResult(False, reason)
+        sl = result.get("applied_sl", sl)
+        tp = result.get("applied_tp", tp)
+        self.database.record_scalp_levels(row["id"], signal.tp_levels, sl, tp)
+        if tp and len(later) > 1 and (self.risk.settings.get_bool("partial_close_enabled", False)
+                                      or (profile and profile["execution_mode"] == "partial_close")):
+            self._remember_partial(ticket, {
+                "direction": signal.direction, "levels": later,
+                "closed": set(), "initial_lot": position["volume"],
+            })
+        self._scalps.track_open(row["signal_id"], channel=channel, symbol=signal.symbol,
+                                direction=signal.direction, tp1=tp1, tickets=[ticket])
+        detail = f"Scalp #{ticket} updated: SL {sl:g}, TP1 breakeven {tp1:g}, exit TP {tp:g}"
+        self.database.note_signal(row["signal_id"], detail)
+        _notify("emit", "alert_order_filled", detail)
+        self.database.log_signal(channel, message_id, raw_text, signal.summary(), live,
+                                 detail, result["retcode"], ticket, None, "ignored")
+        return TradeResult(True, detail, ticket=ticket)
+
     def _handle_scalp_heads_up(
         self, raw_text: str, channel: str | None, message_id: int | None
     ) -> TradeResult | None:
@@ -912,6 +1077,10 @@ class TradeExecutor:
         if parsed is None:
             return None
         direction, symbol = parsed
+        if self.database.is_duplicate_signal(channel, message_id):
+            return TradeResult(False, "Duplicate scalp heads-up ignored")
+        if direction and symbol and channel:
+            return self._instant_entry(raw_text, channel, message_id, direction, symbol)
         setup = self._scalps.remember_setup(
             channel, direction=direction, symbol=symbol, raw_text=raw_text
         )
@@ -985,9 +1154,7 @@ class TradeExecutor:
 
     def _reload_open_scalps(self) -> None:
         """Rebuild scalp tracking after restart from recent successful scalp signals."""
-        try:
-            rows = self.database.recent_signals(200)
-        except Exception:
+        if not self.mt5.connected:
             return
         try:
             open_tickets = {
@@ -995,8 +1162,11 @@ class TradeExecutor:
                 for position in self.mt5.app_positions()
                 if is_app_magic(position.get("magic"))
             }
+            rows = self.database.signals_for_tickets(open_tickets)
         except Exception:
+            logger.exception("Could not restore scalp tracking")
             return
+        self._scalps_loaded = True
         for row in rows:
             validation = str(row["validation_result"] or "")
             parsed = str(row["parsed_signal"] or "")
@@ -1025,6 +1195,8 @@ class TradeExecutor:
                 },
                 reverse=(direction.upper() == "SELL"),
             )
+            if trades[0]["scalp_levels"] is not None:
+                tps = json.loads(trades[0]["scalp_levels"])
             tp1 = tps[0] if tps else 0.0
             self._scalps.track_open(
                 signal_id,
@@ -1046,14 +1218,20 @@ class TradeExecutor:
 
     def process_scalp_tp1_breakeven(self) -> list[TradeResult]:
         """When live price touches TP1, BE all legs of that scalp (keep them open)."""
+        with self._message_lock:
+            return self._check_scalp_targets()
+
+    def _check_scalp_targets(self) -> list[TradeResult]:
+        if not self._scalps_loaded:
+            self._reload_open_scalps()
         results: list[TradeResult] = []
         for item in self._scalps.open_trades():
-            if item.be_done or not item.tickets:
+            if item.be_done or not item.tickets or item.tp1 <= 0:
                 continue
             tick = self.mt5.symbol_tick(item.symbol)
             if not tick:
                 continue
-            live = float(tick["bid"] if item.direction.upper() == "SELL" else tick["ask"])
+            live = float(tick["ask"] if item.direction.upper() == "SELL" else tick["bid"])
             if not tp1_touched(item.direction, live, item.tp1):
                 continue
             count = self._breakeven_scalp_trade(
@@ -1075,12 +1253,14 @@ class TradeExecutor:
             int(position["ticket"]): position for position in self.mt5.app_positions()
         }
         moved = 0
+        retry = False
         for ticket in list(item.tickets):
             position = positions.get(int(ticket))
             if not position:
                 self._scalps.drop_ticket(ticket)
                 continue
-            if not is_app_magic(position.get("magic")):
+            if (not is_app_magic(position.get("magic")) or position["symbol"] != item.symbol
+                    or position["type"] != (0 if item.direction == "BUY" else 1)):
                 continue
             entry = float(position.get("price_open") or 0.0)
             sl = float(position.get("sl") or 0.0)
@@ -1091,19 +1271,20 @@ class TradeExecutor:
             )
             if already or (entry > 0 and _prices_close(sl, entry)):
                 continue
-            result = self.mt5.modify_position_sltp(int(ticket), entry, tp)
+            result = self.mt5.modify_position_sltp(int(ticket), entry, tp, tighten_only=True)
             retcode = result.get("retcode")
             ok = retcode == self.mt5.SUCCESS_RETCODE or retcode == 10025
-            if ok:
-                moved += 1
-                applied = float(result.get("applied_sl", entry) or entry)
-                self.database.update_trade_stops(int(ticket), applied, tp)
-                _notify("breakeven_moved", position, applied)
-                logger.info(
-                    "Scalp BE ticket %s -> SL %s (%s)", ticket, applied, reason
-                )
+            if not ok or not _prices_close(float(result.get("applied_sl", entry)), entry):
+                retry = True
+                continue
+            moved += 1
+            applied = float(result.get("applied_sl", entry) or entry)
+            self.database.update_trade_stops(int(ticket), applied, tp)
+            _notify("breakeven_moved", position, applied)
+            logger.info("Scalp BE ticket %s -> SL %s (%s)", ticket, applied, reason)
         if moved:
-            self._scalps.mark_be_done(item.signal_id)
+            if not retry:
+                self._scalps.mark_be_done(item.signal_id)
             _notify(
                 "scalp_breakeven",
                 item.channel,

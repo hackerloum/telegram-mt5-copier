@@ -2,6 +2,11 @@
 
 Newest version first. The in-app Update screen shows every section newer than the version you have installed.
 
+## 0.5.6
+- A directional scalping heads-up with a recognized symbol now opens one market position immediately, subject to the copier's risk checks. It uses one open-trade slot regardless of the later target count.
+- The opening order includes a protective SL at 1.5 times the 14-period M15 ATR, falling back to 0.25% of price, with a $5 minimum distance for gold. This stop remains if levels never arrive.
+- Matching channel levels update the existing position without re-entry or widening its SL. TP1 moves all scalp legs to breakeven without closing them. The farthest remaining target is the broker TP. Intermediate targets after TP1 can use partial-close mode.
+
 ## 0.5.5
 - Scalping flow for channels/groups: heads-up (e.g. SCALPING SETUP) arms the next levels message; does not trade alone
 - Scalp levels enter at market when price is inside the zone; wait only a few minutes if price has not reached the zone yet; skip (with alert) if price already ran past the zone toward TP1

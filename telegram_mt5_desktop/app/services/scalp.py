@@ -218,8 +218,13 @@ def parse_heads_up(raw_text: str) -> tuple[str | None, str | None] | None:
     lower = text.lower()
     if not any(marker in lower for marker in _SETUP_MARKERS):
         return None
-    if _SL_RE.search(text) and _TP_RE.search(text):
-        # Full levels signal that also says "scalping" — not a heads-up.
+    # Partial levels, conflicting directions and management chatter must
+    # never become market orders.
+    if (_SL_RE.search(text) or _TP_RE.search(text)
+            or len({_normalize_direction(d) for d in _DIRECTION_RE.findall(text)}) != 1
+            or re.search(r"\b(?:cancel|closed?|avoid|skip|not|no|don['’]t|wait|hit|profit|limit|stop|entry|running|void)\b", lower)):
+        return None
+    if re.search(r"\d", text):
         return None
 
     direction: str | None = None
@@ -232,7 +237,7 @@ def parse_heads_up(raw_text: str) -> tuple[str | None, str | None] | None:
         token = near.group(2).upper()
         if token not in _FILLER:
             symbol = normalize_symbol(token)
-    if direction is None:
+    if symbol is None:
         before = _SYMBOL_BEFORE_DIR_RE.search(text)
         if before and before.group(1).upper() not in _FILLER:
             direction = _normalize_direction(before.group(2))

@@ -44,6 +44,11 @@ class Obj:
 
 
 class FakeMT5:
+    TIMEFRAME_M15 = 15
+
+    def copy_rates_from_pos(self, *args):
+        return None
+
     ORDER_TYPE_BUY = 0
     ORDER_TYPE_SELL = 1
     POSITION_TYPE_BUY = 0
@@ -156,49 +161,112 @@ def test_entry_decision_sell_zone():
     assert "TP1" in skip_reason("SELL", 3677.0, 3681.6, 3691.7, 3677.5)
 
 
-def test_heads_up_does_not_trade(fake_mt5, tmp_path):
+@pytest.mark.parametrize("side", ["SELL", "BUY"])
+def test_instant_protected_market_order(fake_mt5, tmp_path, side):
     fake_mt5.symbols["XAUUSD"] = _xau()
-    fake_mt5.ticks["XAUUSD"] = {"bid": 3685.0, "ask": 3685.2}
-    _db, _settings, executor = _executor(fake_mt5, tmp_path)
-    result = executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1)
-    assert not result.success
-    assert "Scalp setup remembered" in result.message
-    assert fake_mt5.orders == []
-    setup = executor._scalps.peek_setup("@goldvip")
-    assert setup is not None
-    assert setup.direction == "SELL"
-
-
-def test_levels_after_heads_up_enter_inside_zone(fake_mt5, tmp_path):
-    fake_mt5.symbols["XAUUSD"] = _xau()
-    fake_mt5.ticks["XAUUSD"] = {"bid": 3685.0, "ask": 3685.2}
-    _db, _settings, executor = _executor(fake_mt5, tmp_path)
-    executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1)
-    result = executor.handle_message(SAMPLE_LEVELS, "@goldvip", 2)
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3665.0, "ask": 3665.2}
+    db, settings, executor = _executor(fake_mt5, tmp_path)
+    settings.set("max_open_trades", "3")
+    settings.set("tp_buffer", "1")
+    text = f"Let's scalping {side} gold slowly"
+    result = executor.handle_message(text, "@goldvip", 1)
     assert result.success, result.message
-    assert "Scalp" in result.message
-    assert fake_mt5.orders
-    assert fake_mt5.orders[0]["comment"] == "TG Copier scalp"
-    assert fake_mt5.orders[0]["magic"] == APP_MAGIC
+    assert not executor.handle_message(text, "@goldvip", 1).success
+    assert not executor.handle_message(text, "@goldvip", 2).success
+    assert not executor.process_scalp_tp1_breakeven()
+    order, = fake_mt5.orders
+    assert order["type"] == (1 if side == "SELL" else 0)
+    assert order["action"] == fake_mt5.TRADE_ACTION_DEAL
+    assert order["comment"] == "TG Copier scalp"
+    assert order["magic"] == APP_MAGIC
+    assert order["tp"] == 0
+    assert order["sl"] == (3674.16 if side == "SELL" else 3656.04)
+    assert db.waiting_scalps("@goldvip")[0]["order_ticket"] == 11
 
 
-def test_levels_after_heads_up_skip_when_past_zone(fake_mt5, tmp_path):
+def _open_sell(fake_mt5, tmp_path):
+    fake_mt5.symbols["XAUUSD"] = _xau()
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3665.0, "ask": 3665.2}
+    db, settings, executor = _executor(fake_mt5, tmp_path)
+    settings.set("max_open_trades", "3")
+    result = executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1)
+    assert result.success, result.message
+    fake_mt5.positions = [Obj(
+        ticket=11, symbol="XAUUSD", type=1, magic=APP_MAGIC, volume=0.01,
+        price_open=3665, price_current=3665, sl=fake_mt5.orders[0]["sl"], tp=0,
+    )]
+    return db, executor
+
+
+@pytest.mark.parametrize("prefix", ["XAUUSD SELL ", ""])
+def test_levels_update_after_zone_and_restart(fake_mt5, tmp_path, prefix):
+    db, executor = _open_sell(fake_mt5, tmp_path)
+    executor = TradeExecutor(SignalParser(), executor.risk, executor.mt5, db)
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3661.21, "ask": 3661.41}
+    levels = prefix + "ENTRY 3662-3672 SL 3673 TP 3658 TP 3653 TP 3655 TP 3650"
+    result = executor.handle_message(levels, "@goldvip", 2)
+    assert result.success, result.message
+    assert not executor.handle_message(levels, "@goldvip", 2).success
+    deal, change = fake_mt5.orders
+    assert change["action"] == fake_mt5.TRADE_ACTION_SLTP
+    assert deal["action"] == fake_mt5.TRADE_ACTION_DEAL
+    assert change["position"] == 11
+    assert change["sl"] == 3673
+    assert change["tp"] == 3650
+    assert not db.waiting_scalps("@goldvip")
+    fake_mt5.positions[0].sl = change["sl"]
+    fake_mt5.positions[0].tp = change["tp"]
+    executor.mt5.connected = False
+    executor = TradeExecutor(SignalParser(), executor.risk, executor.mt5, db)
+    executor.mt5.connected = True
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3657, "ask": 3657.2}
+    assert executor.process_scalp_tp1_breakeven()
+    assert fake_mt5.orders[-1]["action"] == fake_mt5.TRADE_ACTION_SLTP
+    assert fake_mt5.orders[-1]["sl"] == 3665
+    assert fake_mt5.orders[-1]["tp"] == 3650
+
+
+def test_levels_never_increase_risk_or_close_at_tp1(fake_mt5, tmp_path):
+    db, executor = _open_sell(fake_mt5, tmp_path)
+    result = executor.handle_message("XAUUSD SELL SL 3676 TP 3658", "@goldvip", 1)
+    assert result.success, result.message
+    assert fake_mt5.orders[-1]["sl"] == fake_mt5.orders[0]["sl"]
+    assert fake_mt5.orders[-1]["tp"] == 0
+    assert len(fake_mt5.orders) == 2
+
+
+@pytest.mark.parametrize("key,value,reason", [
+    ("kill_switch", "true", "Kill switch"),
+    ("max_open_trades", "0", "Max open trades"),
+    ("daily_loss_limit", "10", "Daily loss"),
+])
+def test_risk_blocks_instant(fake_mt5, tmp_path, monkeypatch, key, value, reason):
+    fake_mt5.symbols["XAUUSD"] = _xau()
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3665.0, "ask": 3665.2}
+    db, settings, executor = _executor(fake_mt5, tmp_path)
+    monkeypatch.setattr(executor.risk, "_today_pnl", lambda: -20)
+    settings.set(key, value)
+    result = executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1)
+    assert not result.success and reason in result.message
+    assert not fake_mt5.orders
+    assert not db.waiting_scalps("@goldvip")
+
+
+def test_standalone_scalp_skip_when_past_zone(fake_mt5, tmp_path):
     fake_mt5.symbols["XAUUSD"] = _xau()
     fake_mt5.ticks["XAUUSD"] = {"bid": 3678.0, "ask": 3678.2}
-    _db, _settings, executor = _executor(fake_mt5, tmp_path)
-    executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1)
-    result = executor.handle_message(SAMPLE_LEVELS, "@goldvip", 2)
+    _, _, executor = _executor(fake_mt5, tmp_path)
+    result = executor.handle_message(SAMPLE_LEVELS + " scalping", "@goldvip", 2)
     assert not result.success
     assert "Scalp skipped" in result.message
     assert fake_mt5.orders == []
 
 
-def test_levels_after_heads_up_wait_when_above_zone(fake_mt5, tmp_path):
+def test_standalone_scalp_wait_when_above_zone(fake_mt5, tmp_path):
     fake_mt5.symbols["XAUUSD"] = _xau()
     fake_mt5.ticks["XAUUSD"] = {"bid": 3695.0, "ask": 3695.2}
     _db, _settings, executor = _executor(fake_mt5, tmp_path)
-    executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1)
-    result = executor.handle_message(SAMPLE_LEVELS, "@goldvip", 2)
+    result = executor.handle_message(SAMPLE_LEVELS + " scalping", "@goldvip", 2)
     assert not result.success
     assert "Scalp waiting" in result.message
     pending = list(executor._pending_entry_signals.values())
@@ -217,7 +285,8 @@ def test_normal_signal_unchanged_without_heads_up(fake_mt5, tmp_path):
     assert "Waiting for entry range" in result.message or "waiting" in result.message.lower()
 
 
-def test_follow_up_moves_all_scalp_positions_to_breakeven(fake_mt5, tmp_path):
+@pytest.mark.parametrize("trigger", ["message", "price"])
+def test_follow_up_moves_all_scalp_positions_to_breakeven(fake_mt5, tmp_path, trigger):
     fake_mt5.symbols["XAUUSD"] = _xau()
     fake_mt5.ticks["XAUUSD"] = {"bid": 3685.0, "ask": 3685.2}
     # Return distinct tickets for each TP leg.
@@ -226,10 +295,10 @@ def test_follow_up_moves_all_scalp_positions_to_breakeven(fake_mt5, tmp_path):
         Obj(retcode=10009, order=502, deal=502, comment="done"),
     ]
     _db, _settings, executor = _executor(fake_mt5, tmp_path)
-    executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1)
-    entered = executor.handle_message(SAMPLE_LEVELS, "@goldvip", 2)
+    entered = executor.handle_message(SAMPLE_LEVELS + " scalping", "@goldvip", 2)
     assert entered.success, entered.message
 
+    assert [order["tp"] for order in fake_mt5.orders] == [3672, 3672]
     # Simulate filled positions still open with original SL.
     fake_mt5.positions = [
         Obj(
@@ -239,7 +308,7 @@ def test_follow_up_moves_all_scalp_positions_to_breakeven(fake_mt5, tmp_path):
             volume=0.01,
             type=1,
             sl=3697.0,
-            tp=3677.5,
+            tp=3672.0,
             price_open=3685.0,
             price_current=3677.0,
             profit=8,
@@ -261,18 +330,13 @@ def test_follow_up_moves_all_scalp_positions_to_breakeven(fake_mt5, tmp_path):
             comment="TG Copier scalp",
         ),
     ]
-    executor._scalps.track_open(
-        2,
-        channel="@goldvip",
-        symbol="XAUUSD",
-        direction="SELL",
-        tp1=3677.5,
-        tickets=[501, 502],
-    )
-
-    result = executor.handle_message(SAMPLE_FOLLOW_UP, "@goldvip", 3)
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3677.0, "ask": 3677.2}
+    if trigger == "message":
+        result = executor.handle_message(SAMPLE_FOLLOW_UP, "@goldvip", 3)
+    else:
+        result, = executor.process_scalp_tp1_breakeven()
     assert result.success
-    assert "breakeven" in result.message.lower()
+    assert len(fake_mt5.orders) == 4
     sltp = [
         order
         for order in fake_mt5.orders
@@ -284,3 +348,53 @@ def test_follow_up_moves_all_scalp_positions_to_breakeven(fake_mt5, tmp_path):
         assert order["sl"] == pytest.approx(3685.0)
     # Positions stay open (we never close on the follow-up).
     assert len(fake_mt5.positions) == 2
+
+
+def test_late_levels_when_tp1_already_passed(fake_mt5, tmp_path):
+    _, executor = _open_sell(fake_mt5, tmp_path)
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3657.0, "ask": 3657.2}
+    levels = "XAUUSD SELL ENTRY 3662-3672 SL 3676 TP 3658 TP 3653 TP 3655 GOLD SNIPERS VIP"
+    result = executor.handle_message(levels, "@goldvip", 2)
+    assert result.success
+    assert len(fake_mt5.orders) == 2
+    assert fake_mt5.orders[-1]["position"] == 11
+    assert fake_mt5.orders[-1]["sl"] == 3665
+    assert fake_mt5.orders[-1]["tp"] == 3653
+
+
+def test_closed_or_foreign_ticket_never_replaced(fake_mt5, tmp_path):
+    db, executor = _open_sell(fake_mt5, tmp_path)
+    fake_mt5.positions[0].magic = 0
+    levels = "XAUUSD SELL SL 3673 TP 3658 TP 3653"
+    assert not executor.handle_message(levels, "@goldvip", 2).success
+    fake_mt5.positions.clear()
+    assert not executor.handle_message(levels, "@goldvip", 3).success
+    assert len(fake_mt5.orders) == 1
+    assert not db.waiting_scalps("@another")
+
+
+def test_buy_atr_floor_and_partial_plan_excludes_tp1(fake_mt5, tmp_path, monkeypatch):
+    fake_mt5.symbols["XAUUSD"] = _xau()
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3665, "ask": 3665.2}
+    _, settings, executor = _executor(fake_mt5, tmp_path)
+    settings.set("partial_close_enabled", "true")
+    monkeypatch.setattr(executor.mt5, "atr", lambda symbol: 2.0)
+    assert executor.handle_message("Scalping BUY gold", "@vip", 1).success
+    assert fake_mt5.orders[0]["sl"] == 3660.2
+    fake_mt5.positions = [Obj(
+        ticket=11, symbol="XAUUSD", type=0, magic=APP_MAGIC, volume=0.1,
+        price_open=3665.2, price_current=3665, sl=3660.2, tp=0,
+    )]
+    assert executor.handle_message("Gold BUY SL 3662 TP 3670 TP 3675 TP 3680", "@vip", 2).success
+    assert fake_mt5.orders[-1]["sl"] == 3662
+    assert fake_mt5.orders[-1]["tp"] == 3680
+    assert executor._partial_close_plans[11]["levels"] == [3675, 3680]
+
+
+def test_broker_minimum_distance_keeps_scalp_awaiting_levels(fake_mt5, tmp_path):
+    fake_mt5.symbols["XAUUSD"] = _xau(trade_stops_level=1200)
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3665.0, "ask": 3665.2}
+    db, _, executor = _executor(fake_mt5, tmp_path)
+    assert executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1).success
+    assert fake_mt5.orders[0]["sl"] >= 3677
+    assert db.waiting_scalps("@goldvip")[0]["order_ticket"] == 11
