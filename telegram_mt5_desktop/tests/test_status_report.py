@@ -189,7 +189,11 @@ def test_import_does_not_need_timezone_data():
     env = os.environ.copy()
     env["PYTHONTZPATH"] = ""
     env.pop("PYTHONPATH", None)
+    # PYTHONTZPATH removes system zones. Also simulate a machine without
+    # the tzdata wheel, which zoneinfo otherwise finds via importlib.
     code = (
+        "import sys\n"
+        "sys.modules['tzdata'] = None\n"
         "from datetime import datetime, timezone\n"
         "from app.services.status_report import format_full_report, note_process_start\n"
         "note_process_start()\n"
@@ -211,7 +215,7 @@ def test_import_does_not_need_timezone_data():
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert "22:14" in result.stdout
+    assert "22:14 UTC" in result.stdout
 
 
 def test_report_uses_live_fields_and_rome_time():

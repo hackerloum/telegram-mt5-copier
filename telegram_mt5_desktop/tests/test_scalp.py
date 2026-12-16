@@ -398,3 +398,33 @@ def test_broker_minimum_distance_keeps_scalp_awaiting_levels(fake_mt5, tmp_path)
     assert executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1).success
     assert fake_mt5.orders[0]["sl"] >= 3677
     assert db.waiting_scalps("@goldvip")[0]["order_ticket"] == 11
+
+
+def test_smart_orders_through_mt5_worker(fake_mt5, tmp_path, monkeypatch):
+    from app.services.scalp_policy import Policy
+
+    fake_mt5.account = Obj(balance=10000, login=42, server="demo", margin_mode=2, trade_mode=0)
+    fake_mt5.symbols["XAUUSD"] = _xau()
+    fake_mt5.ticks["XAUUSD"] = {"bid": 3665, "ask": 3665.2}
+    db, settings, executor = _executor(fake_mt5, tmp_path)
+    db.add_channel("@goldvip")
+    settings.set("demo_mode", "true")
+    db.set_setting("smart_scalping", Policy(enabled=True, reports=False).model_dump_json())
+
+    def fill(request):
+        fake_mt5.orders.append(request)
+        ticket = 100 + len(fake_mt5.orders)
+        fake_mt5.positions.append(Obj(
+            ticket=ticket, symbol=request["symbol"], price_open=request["price"],
+            sl=request["sl"], tp=request["tp"], magic=request["magic"],
+            volume=request["volume"], type=request["type"],
+        ))
+        return Obj(retcode=10009, order=ticket, deal=ticket, price=request["price"])
+
+    monkeypatch.setattr(fake_mt5, "order_send", fill)
+    result = executor.handle_message(SAMPLE_HEADS_UP, "@goldvip", 1)
+    assert result.success, result.message
+    assert len(fake_mt5.orders) == 2
+    for order in fake_mt5.orders:
+        assert order["tp"] == 0 and order["sl"] > order["price"]
+        assert order["magic"] == APP_MAGIC and order["deviation"] == 0

@@ -69,6 +69,7 @@ def start_copier():
 def stop_copier():
     global _copier_should_run
     telegram.stop()
+    executor.freeze_smart()
     _copier_should_run = False
     database.set_setting("copier_autostart", "false")
     return {"ok": True, "message": "Copier stopped"}

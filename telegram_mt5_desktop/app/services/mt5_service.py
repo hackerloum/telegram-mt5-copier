@@ -341,6 +341,25 @@ class MT5Service:
         return result
 
     @_on_mt5_thread
+    def smart_deals(self):
+        rows = self._deals_today()
+        return None if rows is None else [d._asdict() for d in rows]
+
+    @_on_mt5_thread
+    def smart_frames(self, symbol):
+        frames = {}
+        for key, tf in (("M1", mt5.TIMEFRAME_M1), ("M5", mt5.TIMEFRAME_M5)):
+            bars = mt5.copy_rates_from_pos(symbol, tf, 1, 40)
+            frames[key] = [] if bars is None else [float(b["close"]) for b in bars]
+        return frames
+
+    @_on_mt5_thread
+    def smart_positions(self):
+        # Distinguish an IPC failure from a flat account.
+        rows = mt5.positions_get()
+        return None if rows is None else [p._asdict() for p in rows]
+
+    @_on_mt5_thread
     def atr(self, symbol: str, period: int = 14, timeframe: Any = None) -> float | None:
         """
         Average True Range in price units — a measure of current market
@@ -388,6 +407,7 @@ class MT5Service:
         tp: float,
         price: float,
         comment: str | None = None,
+        *, strict_price: bool = False,
     ) -> dict[str, Any]:
         if mt5 is None:
             return {
@@ -420,6 +440,8 @@ class MT5Service:
                 logger.info("Order volume for %s snapped from %s to %s", symbol, lot, snapped)
 
         is_buy = direction == "BUY"
+        quoted = price
+        planned_sl, planned_tp = sl, tp
         live = self.symbol_tick(symbol)
         if live:
             price = float(live["ask"] if is_buy else live["bid"])
@@ -444,7 +466,15 @@ class MT5Service:
             "type_time": mt5.ORDER_TIME_GTC,
             "type_filling": self._filling_from_info(info),
         }
-        result = self._send_deal(request, symbol, "market", with_stops=True)
+        if strict_price:
+            # An uncertain fill must never trigger a second automatic deal.
+            if (not live or price != quoted or sl != planned_sl or tp != planned_tp
+                    or snapped != lot):
+                return {"retcode": 10004, "comment": "Requote or changed risk parameters"}
+            request["deviation"] = 0
+            result = self._send_and_log(request, symbol, "smart scalp")
+        else:
+            result = self._send_deal(request, symbol, "market", with_stops=True)
         result.setdefault("applied_sl", request["sl"])
         result.setdefault("applied_tp", request["tp"])
         result["applied_volume"] = request["volume"]

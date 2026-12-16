@@ -6,6 +6,7 @@ import math
 import re
 import threading
 
+from app.services.smart_scalping import SmartScalping
 from app.models.signal import Signal
 from app.models.trade_result import TradeResult
 from app.services.order_safety import (
@@ -83,7 +84,8 @@ class TradeExecutor:
         self._partial_close_plans: dict[int, dict] = database.load_partial_plans()
         self._scalps = ScalpMemory()
         self._lock = threading.Lock()
-        self._message_lock = threading.Lock()
+        self._message_lock = threading.RLock()
+        self.smart = SmartScalping(database, self.mt5, self.risk, parser, _notify)
         self._scalps_loaded = False
         self._reload_open_scalps()
 
@@ -104,6 +106,9 @@ class TradeExecutor:
             return self._dispatch_message(raw_text, channel, message_id)
 
     def _dispatch_message(self, raw_text, channel, message_id):
+        decision = self.smart.handle(raw_text, channel, message_id)
+        if decision is not None:
+            return decision
         # Scalp management follow-ups (TP1 / close & breakeven) must run before
         # the chatter filter, which would otherwise drop messages containing
         # "closed" / "hit tp".
@@ -332,7 +337,7 @@ class TradeExecutor:
         trades = list(self.database.trades_for_signal(int(existing["id"])))
         if not any(row["status"] == "success" and row["order_ticket"] for row in trades):
             return None
-        if any(row["scalp_levels"] is not None for row in trades):
+        if str(existing["parsed_signal"]).startswith("Smart ") or any(row["scalp_levels"] is not None for row in trades):
             return TradeResult(False, "Duplicate instant scalp ignored")
         positions = {
             int(position["ticket"]): position for position in self.mt5.app_positions()
@@ -394,7 +399,27 @@ class TradeExecutor:
             self.database.log_error("signal_edit", summary)
         return TradeResult(any_ok, summary)
 
+    def freeze_smart(self):
+        with self._message_lock:
+            for plan in self.smart.active.values():
+                plan.frozen = True
+                self.database.store_smart(plan)
+
+    def poll_smart(self, allow_add):
+        with self._message_lock:
+            for plan in list(self.smart.active.values()):
+                try:
+                    self.smart.poll(plan, allow_add())
+                except Exception as exc:
+                    self.database.log_error("smart_scalp", str(exc))
+                    logger.exception("Smart scalp management failed")
+            return {ticket for p in self.smart.active.values() for ticket in p.tickets}
+
     def process_pending_entries(self) -> list[TradeResult]:
+        with self._message_lock:
+            return self._process_pending_entries()
+
+    def _process_pending_entries(self) -> list[TradeResult]:
         results = []
         with self._lock:
             pending_items = list(self._pending_entry_signals.items())
