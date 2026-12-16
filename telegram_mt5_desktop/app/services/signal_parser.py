@@ -5,18 +5,40 @@ from app.utils.symbol_normalizer import normalize_symbol
 
 
 class SignalParser:
-    DIRECTION_FIRST_RE = re.compile(r"\b(BUY|SELL)\b\s+([A-Z/]+)", re.IGNORECASE)
-    SYMBOL_FIRST_RE = re.compile(r"\b([A-Z/]+)\b\s+(BUY|SELL)\b", re.IGNORECASE)
+    DIRECTION_WORDS = r"BUY|SELL|LONG|SHORT"
+    DIRECTION_MAP = {
+        "BUY": "BUY",
+        "LONG": "BUY",
+        "SELL": "SELL",
+        "SHORT": "SELL",
+    }
+
+    DIRECTION_FIRST_RE = re.compile(
+        rf"\b({DIRECTION_WORDS})\b\s+([A-Z/]+)",
+        re.IGNORECASE,
+    )
+    SYMBOL_FIRST_RE = re.compile(
+        rf"\b([A-Z/]+)\b\s+({DIRECTION_WORDS})\b",
+        re.IGNORECASE,
+    )
     ENTRY_RANGE_RE = re.compile(
-        r"\bENTRY\b\s*[:=@]?\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)",
+        r"\b(?:ENTRY|ZONE)\b\s*[:=@]?\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)",
         re.IGNORECASE,
     )
     AT_RANGE_RE = re.compile(r"@\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)")
-    SL_RE = re.compile(r"\bSL\b\s*[:=@-]?\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+    SL_RE = re.compile(
+        r"\b(?:SL|S/?L|STOP(?:\s*LOSS)?)\b\s*[:=@-]?\s*(\d+(?:\.\d+)?)",
+        re.IGNORECASE,
+    )
     # Handles "TP1 4514", "TP1: 4514", "TP 4514", and the tricky "TP 1 : 4514"
     # (a detached index followed by a separator must NOT be read as the price).
     TP_RE = re.compile(
         r"\bTP\d*\b\s*(?:\d{1,2}\s*[:=@\-]\s*)?[:=@\-]?\s*(\d+(?:\.\d+)?)",
+        re.IGNORECASE,
+    )
+    # "Target 1: 3677.5", "Targets: 3677.5", "Target:3672"
+    TARGET_RE = re.compile(
+        r"\bTARGETS?\s*\d*\b\s*[:=@\-]?\s*(\d+(?:\.\d+)?)",
         re.IGNORECASE,
     )
 
@@ -29,10 +51,10 @@ class SignalParser:
         text = " ".join(raw_text.strip().split())
         order_match = self._find_order(text)
         sl_match = self.SL_RE.search(text)
-        tp_matches = self.TP_RE.findall(text)
+        tp_matches = self._find_tp_levels(text)
 
         if not order_match:
-            raise ValueError("No BUY or SELL signal found")
+            raise ValueError("No BUY/SELL or LONG/SHORT signal found")
         if not sl_match:
             raise ValueError("Signal rejected: SL is required")
         if not tp_matches:
@@ -71,20 +93,24 @@ class SignalParser:
     FILLER_WORDS = {
         "NOW", "TODAY", "HERE", "THIS", "IT", "ALL", "MORE", "THE", "AT",
         "LIMIT", "STOP", "ZONE", "SIGNAL", "ENTRY", "ASAP", "AGAIN",
+        "TARGET", "TARGETS", "LOSS",
     }
     ANY_SYMBOL_RE = re.compile(r"\b([A-Z]{3,10}(?:/[A-Z]{3,6})?m?)\b")
+
+    def _normalize_direction(self, raw: str) -> str:
+        return self.DIRECTION_MAP[raw.strip().upper()]
 
     def _find_order(self, text: str) -> tuple[str, str] | None:
         symbol_first = self.SYMBOL_FIRST_RE.search(text)
         if symbol_first and symbol_first.group(1).upper() not in self.FILLER_WORDS:
             return (
-                symbol_first.group(2).upper(),
+                self._normalize_direction(symbol_first.group(2)),
                 normalize_symbol(symbol_first.group(1)),
             )
 
         direction_first = self.DIRECTION_FIRST_RE.search(text)
         if direction_first:
-            direction = direction_first.group(1).upper()
+            direction = self._normalize_direction(direction_first.group(1))
             symbol = direction_first.group(2).upper()
             if symbol in self.FILLER_WORDS:
                 rescued = self._rescue_symbol(text)
@@ -98,12 +124,21 @@ class SignalParser:
     def _rescue_symbol(self, text: str) -> str | None:
         """When the token after BUY/SELL is filler (NOW, TODAY…), find the real
         symbol elsewhere in the message (e.g. 'XAUUSD | BUY NOW')."""
-        skip = self.FILLER_WORDS | {"BUY", "SELL", "TP", "SL", "AND", "FOR", "WITH"}
+        skip = self.FILLER_WORDS | {
+            "BUY", "SELL", "LONG", "SHORT", "TP", "SL", "AND", "FOR", "WITH",
+        }
         for match in self.ANY_SYMBOL_RE.finditer(text):
             candidate = match.group(1)
             if candidate.upper() not in skip:
                 return candidate
         return None
+
+    def _find_tp_levels(self, text: str) -> list[str]:
+        # Prefer labeled Target lines when present; otherwise classic TP tokens.
+        targets = self.TARGET_RE.findall(text)
+        if targets:
+            return list(targets)
+        return list(self.TP_RE.findall(text))
 
     def _find_entry_range(self, text: str) -> tuple[float, float] | None:
         match = self.ENTRY_RANGE_RE.search(text) or self.AT_RANGE_RE.search(text)

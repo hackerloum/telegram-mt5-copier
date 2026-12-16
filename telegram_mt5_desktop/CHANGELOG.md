@@ -2,6 +2,10 @@
 
 Newest version first. The in-app Update screen shows every section newer than the version you have installed.
 
+## 0.5.4
+- Reads Gold/ forex signals that use Short/Long, Zone entry ranges, Stop, and Target 1 / Target 2
+- Example: `Gold Short Zone:3681.6-3691.7` with `Stop:` and `Target 1:` lines now place as XAUUSD SELL pending
+
 ## 0.5.3
 - When an update is available, the Tools page lists what is in it before you install
 - Automatic updates (on by default): checks in the background about every 30 minutes, shows a 5-minute countdown with Update now / Not now, then installs if nobody acts
