@@ -24,6 +24,40 @@ export default function Tools() {
             This version: {update?.current || "…"}. Latest on GitHub: {update?.latest || "…"}.
             Update now replaces the copier and the screens, and keeps your Telegram login, settings, and trade history.
           </p>
+          {update?.update_available && (
+            <div className="rounded-md border border-border bg-muted/30 px-3 py-2 space-y-2">
+              <p className="text-sm font-medium text-foreground">
+                What is in {update.latest || "this update"}
+              </p>
+              {update.changes && update.changes.length > 0 ? (
+                <div className="space-y-3">
+                  {update.changes.map((section) => (
+                    <div key={section.version} className="space-y-1">
+                      {update.changes!.length > 1 && (
+                        <p className="text-xs font-medium text-muted-foreground">
+                          Version {section.version}
+                        </p>
+                      )}
+                      <ul className="list-disc pl-4 space-y-1">
+                        {(section.notes.length > 0
+                          ? section.notes
+                          : ["No notes listed for this version."]
+                        ).map((note) => (
+                          <li key={note} className="text-sm text-foreground">
+                            {note}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Update notes could not be loaded. You can still install the update.
+                </p>
+              )}
+            </div>
+          )}
           {update?.error && <p className="text-xs text-destructive">{update.error}</p>}
           <div className="flex gap-2">
             <Button size="sm" variant="outline" disabled={isFetching} onClick={() => refetch()}>

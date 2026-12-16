@@ -16,9 +16,17 @@ def update_apply():
     result = apply_update(BASE_DIR)
     if result.get("ok"):
         try:
+            from server.deps import database
+
+            # Always resume trading after an update so the VPS keeps copying
+            # without someone clicking Start again.
+            database.set_setting("copier_autostart", "true")
+        except Exception:
+            pass
+        try:
             from app.services.alerts import app_stopped
             app_stopped()
         except Exception:
             pass
-        restart_process_soon()
+        restart_process_soon(BASE_DIR)
     return result

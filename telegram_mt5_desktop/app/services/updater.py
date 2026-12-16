@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 
 VERSION_URL = "https://raw.githubusercontent.com/hackerloum/telegram-mt5-copier/main/telegram_mt5_desktop/VERSION"
+CHANGELOG_URL = "https://raw.githubusercontent.com/hackerloum/telegram-mt5-copier/main/telegram_mt5_desktop/CHANGELOG.md"
 ZIP_URL = "https://github.com/hackerloum/telegram-mt5-copier/archive/refs/heads/main.zip"
 _SKIP_DIRS = {".venv", "data", "__pycache__", ".git"}
 _lock = threading.Lock()
@@ -29,24 +30,92 @@ def local_version(base_dir: Path) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
+def _http_text(url: str, timeout: int = 12) -> str:
+    request = urllib.request.Request(url, headers={"User-Agent": "tg-mt5-copier"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read().decode("utf-8")
+
+
 def fetch_remote_version() -> str:
-    request = urllib.request.Request(VERSION_URL, headers={"User-Agent": "tg-mt5-copier"})
-    with urllib.request.urlopen(request, timeout=12) as response:
-        return response.read().decode("utf-8").strip()
+    return _http_text(VERSION_URL).strip()
+
+
+def fetch_remote_changelog() -> str:
+    return _http_text(CHANGELOG_URL, timeout=12)
+
+
+def parse_changelog(text: str) -> list[dict]:
+    """Newest-first sections from a markdown changelog (`## 0.5.3` then bullet lines)."""
+    sections: list[dict] = []
+    current: dict | None = None
+    for raw in (text or "").splitlines():
+        line = raw.rstrip()
+        if line.startswith("## "):
+            version = line[3:].strip()
+            if version.lower().startswith("version "):
+                version = version[8:].strip()
+            current = {"version": version, "notes": []}
+            sections.append(current)
+            continue
+        if current is None:
+            continue
+        note = line.lstrip()
+        if note.startswith(("- ", "* ")):
+            note = note[2:].strip()
+        elif note.startswith("+ "):
+            note = note[2:].strip()
+        else:
+            continue
+        if note:
+            current["notes"].append(note)
+    return sections
+
+
+def changes_since(changelog_text: str, current: str, latest: str = "") -> list[dict]:
+    """Newest-first sections newer than the installed version."""
+    current = (current or "").strip()
+    selected: list[dict] = []
+    for section in parse_changelog(changelog_text):
+        version = str(section.get("version") or "").strip()
+        if not version:
+            continue
+        if current and version == current:
+            break
+        selected.append({"version": version, "notes": list(section.get("notes") or [])})
+    # When we know the published latest, drop anything listed above it (draft noise).
+    latest = (latest or "").strip()
+    if latest and selected:
+        start = 0
+        for index, section in enumerate(selected):
+            if section["version"] == latest:
+                start = index
+                break
+        selected = selected[start:]
+    return selected
 
 
 def check_for_update(base_dir: Path) -> dict:
     current = local_version(base_dir)
+    changes: list[dict] = []
     try:
         latest = fetch_remote_version()
         error = ""
     except Exception as exc:
         latest = ""
         error = str(exc)
+    available = versions_differ(current, latest)
+    if available and latest:
+        try:
+            changes = changes_since(fetch_remote_changelog(), current, latest)
+        except Exception as exc:
+            # Update can still install; notes are optional.
+            if not error:
+                error = f"Could not load what is in this update: {exc}"
     return {
         "current": current or "not recorded",
         "latest": latest,
-        "update_available": versions_differ(current, latest),
+        "update_available": available,
+        "changes": changes,
         "error": error,
     }
 
@@ -131,9 +200,16 @@ def apply_update(base_dir: Path) -> dict:
             cwd=str(base_dir),
             timeout=300,
         )
+        # Ensure the trading copier resumes after the process comes back.
+        marker = base_dir / "data" / ".start_copier_after_update"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("1", encoding="utf-8")
         return {
             "ok": True,
-            "message": "Update installed. The window will reload with the new screens. Your login and settings were kept.",
+            "message": (
+                "Update installed. The app will restart, the window will reload, "
+                "and the copier will start again. Your login and settings were kept."
+            ),
         }
     except Exception as exc:
         with _lock:
@@ -141,10 +217,32 @@ def apply_update(base_dir: Path) -> dict:
         return {"ok": False, "message": f"Update failed: {exc}"}
 
 
-def restart_process_soon() -> None:
-    def _exit() -> None:
+def _spawn_relauncher(base_dir: Path) -> None:
+    """Detached helper: start uvicorn again if the desktop shell does not."""
+    python = str(_python(base_dir))
+    kwargs: dict = {
+        "args": [python, "-m", "server.relaunch"],
+        "cwd": str(base_dir),
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS  # type: ignore[attr-defined]
+        )
+        kwargs["creationflags"] |= getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.Popen(**kwargs)
+
+
+def restart_process_soon(base_dir: Path | None = None) -> None:
+    def _restart() -> None:
         import time
+
         time.sleep(1.5)
+        if base_dir is not None:
+            try:
+                _spawn_relauncher(base_dir)
+            except Exception:
+                pass
         os._exit(0)
 
-    threading.Thread(target=_exit, daemon=True).start()
+    threading.Thread(target=_restart, daemon=True).start()

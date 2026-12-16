@@ -293,19 +293,24 @@ export function useSignIn() {
   });
 }
 
+export type UpdateChange = {
+  version: string;
+  notes: string[];
+};
+
+export type UpdateStatus = {
+  current: string;
+  latest: string;
+  update_available: boolean;
+  changes?: UpdateChange[];
+  error: string;
+};
+
 export const useUpdateStatus = () =>
   useQuery({
     queryKey: ["update-status"],
     queryFn: () =>
-      api.get("/updates").then(
-        (r) =>
-          r.data as {
-            current: string;
-            latest: string;
-            update_available: boolean;
-            error: string;
-          }
-      ),
+      api.get("/updates").then((r) => r.data as UpdateStatus),
     refetchInterval: 10 * 60 * 1000,
     retry: false,
   });

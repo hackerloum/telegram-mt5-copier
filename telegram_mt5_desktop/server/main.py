@@ -393,7 +393,15 @@ def _phone_runtime() -> None:
 
 async def _resume_copier():
     await asyncio.sleep(2)
-    if database.get_setting("copier_autostart") != "true":
+    marker = BASE_DIR / "data" / ".start_copier_after_update"
+    force_after_update = marker.exists()
+    if force_after_update:
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+        database.set_setting("copier_autostart", "true")
+    if not force_after_update and database.get_setting("copier_autostart") != "true":
         return
     from server.routes.copier import start_copier
     loop = asyncio.get_event_loop()
