@@ -1,9 +1,11 @@
 from datetime import datetime, timedelta
 import logging
+import math
 import queue
 import threading
 from typing import Any, Callable
 
+from app.services.scalp import SCALP_ORDER_COMMENT
 from app.services.order_safety import (
     APP_MAGIC,
     RETRY_RETCODES,
@@ -280,7 +282,7 @@ class MT5Service:
         return self.modify_position_sltp(ticket, float(position.price_open), float(position.tp))
 
     @_on_mt5_thread
-    def modify_position_sltp(self, ticket: int, sl: float, tp: float) -> dict[str, Any]:
+    def modify_position_sltp(self, ticket: int, sl: float, tp: float, *, tighten_only: bool = False) -> dict[str, Any]:
         if mt5 is None:
             return {"retcode": None, "comment": "MetaTrader5 package is not installed"}
         positions = mt5.positions_get(ticket=ticket)
@@ -316,6 +318,10 @@ class MT5Service:
             return {"retcode": 10029, "comment": message, "applied_sl": sl, "applied_tp": tp}
 
         sl, tp, notes = self._adjust_stops(info, is_buy, price, sl, tp)
+        if tighten_only:
+            current_sl = float(position.sl or 0)
+            if sl <= 0 or (current_sl and (sl < current_sl if is_buy else sl > current_sl)):
+                return {"retcode": None, "comment": "Refusing to loosen scalp protection"}
         for note in notes:
             logger.info("Modify %s ticket %s: %s", symbol, ticket, note)
         request = {
@@ -534,6 +540,10 @@ class MT5Service:
         return second
 
     def _send_and_log(self, request: dict[str, Any], symbol: str, purpose: str) -> dict[str, Any]:
+        if request.get("comment") == SCALP_ORDER_COMMENT:
+            sl = float(request.get("sl") or 0)
+            if not math.isfinite(sl) or sl <= 0:
+                return {"retcode": None, "comment": "Scalp requires a protective stop"}
         logger.info(
             "MT5 %s %s volume=%s price=%s sl=%s tp=%s filling=%s",
             purpose,

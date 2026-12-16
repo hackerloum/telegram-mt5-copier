@@ -141,6 +141,8 @@ class Database:
         self._add_column(cur, "channels", "disable_tp", "INTEGER NOT NULL DEFAULT 0")
         self._add_column(cur, "channels", "tp_distribution", "TEXT NOT NULL DEFAULT ''")
         self._add_column(cur, "channels", "ai_min_score", "INTEGER")
+        # NULL = ordinary trade, [] = instant scalp awaiting channel levels.
+        self._add_column(cur, "trades", "scalp_levels", "TEXT")
         self._add_column(cur, "signals", "ai_score", "INTEGER")
         self._add_column(cur, "signals", "ai_reason", "TEXT")
         self._add_column(cur, "channels", "display_name", "TEXT NOT NULL DEFAULT ''")
@@ -428,14 +430,15 @@ class Database:
         mt5_retcode: int | None,
         order_ticket: int | None,
         status: str,
+        scalp_levels: str | None = None,
     ) -> None:
         with self._lock:
             self._conn.execute(
                 """
                 INSERT INTO trades(
                     signal_id, symbol, direction, lot, entry, sl, tp,
-                    mt5_retcode, order_ticket, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    mt5_retcode, order_ticket, status, scalp_levels
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     signal_id,
@@ -448,7 +451,39 @@ class Database:
                     mt5_retcode,
                     order_ticket,
                     status,
+                    scalp_levels,
                 ),
+            )
+            self._conn.commit()
+
+    def signals_for_tickets(self, tickets: set[int]) -> list[sqlite3.Row]:
+        if not tickets:
+            return []
+        placeholders = ",".join("?" for _ in tickets)
+        with self._lock:
+            return self._conn.execute(
+                f"""SELECT DISTINCT s.* FROM signals s JOIN trades t ON t.signal_id = s.id
+                    WHERE t.order_ticket IN ({placeholders}) AND t.status = 'success'""",
+                tuple(tickets),
+            ).fetchall()
+
+    def waiting_scalps(self, channel: str) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(
+                """SELECT t.*, s.telegram_message_id,
+                          t.created_at >= datetime('now', '-15 minutes') AS recent
+                   FROM trades t
+                   JOIN signals s ON s.id = t.signal_id
+                   WHERE s.telegram_channel = ? AND t.scalp_levels = '[]'
+                     AND t.status = 'success' ORDER BY t.id DESC""",
+                (channel,),
+            ).fetchall()
+
+    def record_scalp_levels(self, trade_id: int, levels: list[float], sl: float, tp: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE trades SET scalp_levels = ?, sl = ?, tp = ? WHERE id = ?",
+                (json.dumps(levels), sl, tp, trade_id),
             )
             self._conn.commit()
 

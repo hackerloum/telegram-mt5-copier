@@ -17,6 +17,7 @@ class Signal:
     telegram_message_id: Optional[int] = None
     received_at: datetime = field(default_factory=datetime.now)
     is_scalp: bool = False
+    instant_scalp: bool = False
 
     def summary(self) -> str:
         entry = ""
