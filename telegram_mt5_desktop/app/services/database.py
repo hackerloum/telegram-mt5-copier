@@ -629,6 +629,20 @@ class Database:
             )
             self._conn.commit()
 
+    def trade_by_ticket(self, ticket: int) -> sqlite3.Row | None:
+        with self._lock:
+            return self._conn.execute(
+                """
+                SELECT t.*, s.telegram_channel AS channel
+                FROM trades t
+                LEFT JOIN signals s ON s.id = t.signal_id
+                WHERE t.order_ticket = ?
+                ORDER BY t.id DESC
+                LIMIT 1
+                """,
+                (int(ticket),),
+            ).fetchone()
+
     def update_trade_profit(self, ticket: int, profit: float) -> None:
         with self._lock:
             self._conn.execute(

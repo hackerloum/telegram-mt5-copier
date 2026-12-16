@@ -29,7 +29,7 @@ The app uses:
 - Edited Telegram messages are reprocessed for pending signals.
 - Spread, session, news, slippage, and SL/TP distance filters are available in Risk Settings.
 - Symbol mappings can be managed in the Symbols page, for broker suffixes like `XAUUSDm`.
-- Telegram alert bot notifications can be enabled from Risk Settings.
+- Telegram alert bot notifications can be enabled from Risk Settings. See [Phone alerts](#phone-alerts).
 - CSV report export and VPS startup script creation are available in Tools.
 - Breakeven and trailing-stop automation can manage open positions while the app is running.
 - Listens for new Telegram messages after you start the copier.
@@ -319,6 +319,41 @@ TP 4520
 ```
 
 If MT5 returns `retcode=10009`, the Signal Log shows the trade as successful.
+
+## Phone alerts
+
+Phone alerts are stored in the SQLite settings database (Risk Settings), not in `.env`.
+An in-app update keeps that database. The first launch of a version that adds a
+setting writes the missing keys with safe defaults: every alert kind on, heartbeat
+URL empty, and the master Telegram switch left as you last saved it.
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy the token. Do not commit it.
+2. Send `/start` to that bot. Your private chat id is the numeric id from [@userinfobot](https://t.me/userinfobot).
+3. In **Risk Settings**, turn on **Telegram alerts**, paste the token and chat id, leave the per-alert switches on, click **Save**, then **Send test alert**.
+4. From that same chat only: `/status`, `/positions`, `/pause`, `/resume`, `/help`. Any other chat is ignored.
+
+Alerts are queued on a background thread, retried with backoff, grouped when they burst, and identical problem alerts are sent at most once every 10 minutes. Send failures are logged.
+
+### Healthchecks.io (VPS or process death)
+
+The app pings `heartbeat_url` every 60 seconds from the watchdog only while MT5 is connected and the Telegram listener is running.
+
+1. Create a free check at [healthchecks.io](https://healthchecks.io). Period **1 minute**, grace **5 minutes**.
+2. Add the **Telegram** integration and point it at your bot.
+3. Paste the ping URL into **Healthchecks ping URL** and save.
+
+Pausing the copier or an MT5 logout stops the ping, so Healthchecks will message you. That is separate from the process script below.
+
+`scripts/alert-if-copier-down.ps1` (next to this folder after an update) reads the token and chat id from the database and messages you if port 8765 is closed. It does not print the token. Register it every 2 minutes:
+
+```powershell
+$script = "C:\path\to\telegram-mt5-copier\scripts\alert-if-copier-down.ps1"
+$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$script`""
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 2) -RepetitionDuration (New-TimeSpan -Days 9999)
+Register-ScheduledTask -TaskName "TG-MT5 Copier process watch" -Action $action -Trigger $trigger -User $env:USERNAME
+```
+
+On a demo account, confirm a filled signal, a waiting entry that later fills or expires, a TP or SL close with P/L, a break-even or trailing move, a rejected order (retcode plus meaning), a kill-switch message, and `/status` matching the copier's open positions.
 
 ## Safety settings
 

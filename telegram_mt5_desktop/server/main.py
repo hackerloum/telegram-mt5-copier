@@ -10,6 +10,7 @@ from server.routes import copier, channels, positions, signals, settings, symbol
 from server.routes.setup import router as setup_router
 from server.routes.auth import router as auth_router
 from server.routes.updates import router as updates_router
+from server.routes.alerts import router as alerts_router
 from server.deps import telegram, mt5, executor, database, settings as svc, BASE_DIR
 from app.services.notification_service import NotificationService
 from app.services.order_safety import is_app_magic
@@ -30,6 +31,8 @@ async def _pending_loop():
                 await ws_manager.broadcast({"type": "signal", "text": result.message})
         except Exception as exc:
             database.log_error("pending_loop", str(exc))
+            from app.services.alerts import loop_failed
+            loop_failed("pending_loop", exc)
 
 
 # Per-symbol ATR cache: symbol -> (atr_value, computed_at_monotonic)
@@ -84,9 +87,15 @@ def _protect_after_first_tp(open_positions: list) -> None:
             is_buy = int(p.get("type", 0)) == 0
             # Only move to break-even if price is in profit and SL isn't there yet
             if is_buy and current > entry and sl < entry:
-                mt5.modify_position_sltp(ticket, entry, tp)
+                moved = mt5.modify_position_sltp(ticket, entry, tp)
+                if _stop_modified(moved):
+                    from app.services.alerts import breakeven_moved
+                    breakeven_moved(p, entry)
             elif (not is_buy) and current < entry and (sl == 0 or sl > entry):
-                mt5.modify_position_sltp(ticket, entry, tp)
+                moved = mt5.modify_position_sltp(ticket, entry, tp)
+                if _stop_modified(moved):
+                    from app.services.alerts import breakeven_moved
+                    breakeven_moved(p, entry)
 
 
 async def _automation_loop():
@@ -144,10 +153,13 @@ async def _automation_loop():
                             (not is_buy) and (sl == 0 or sl > be_sl)
                         )
                         if should_move:
-                            await loop.run_in_executor(
+                            moved = await loop.run_in_executor(
                                 None,
                                 lambda t=ticket, ns=be_sl, tp_=tp: mt5.modify_position_sltp(t, ns, tp_),
                             )
+                            if _stop_modified(moved):
+                                from app.services.alerts import breakeven_moved
+                                breakeven_moved(position, float((moved or {}).get("applied_sl", be_sl)))
 
                 if risk["trailing_enabled"] and profit_distance >= risk["trailing_start_points"]:
                     dist = risk["trailing_distance_points"]
@@ -156,10 +168,13 @@ async def _automation_loop():
                         (not is_buy) and (sl == 0 or new_sl < sl)
                     )
                     if should_trail:
-                        await loop.run_in_executor(
+                        moved = await loop.run_in_executor(
                             None,
                             lambda t=ticket, ns=new_sl, tp_=tp: mt5.modify_position_sltp(t, ns, tp_),
                         )
+                        if _stop_modified(moved):
+                            from app.services.alerts import trailing_moved
+                            trailing_moved(position, float((moved or {}).get("applied_sl", new_sl)))
 
             # Break-even after first TP: once one order of a multi-TP signal
             # closes in profit, move the remaining orders' SL to entry so they
@@ -170,6 +185,8 @@ async def _automation_loop():
                 )
         except Exception as exc:
             database.log_error("automation_loop", str(exc))
+            from app.services.alerts import loop_failed
+            loop_failed("automation_loop", exc)
 
 
 _withdrawal_alerted = False
@@ -245,16 +262,23 @@ def _check_withdrawal_target(risk: dict) -> str | None:
     return None
 
 
+def _stop_modified(result) -> bool:
+    try:
+        return int((result or {}).get("retcode")) in {10009, 10025}
+    except (TypeError, ValueError):
+        return False
+
+
 async def _watchdog_loop():
     """Reconnect MT5/Telegram if they drop; sync MT5 history every 30 s."""
     while True:
         await asyncio.sleep(30)
         try:
             risk = svc.all_risk_settings()
-            if not risk["watchdog_enabled"]:
-                continue
-
             loop = asyncio.get_event_loop()
+            if not risk["watchdog_enabled"]:
+                await loop.run_in_executor(None, _phone_runtime)
+                continue
 
             # Withdrawal target alert (protect profits)
             alert = await loop.run_in_executor(None, lambda: _check_withdrawal_target(risk))
@@ -264,6 +288,8 @@ async def _watchdog_loop():
                     None, None, alert, None, None,
                     "Withdrawal alert", None, None, None, "info",
                 )
+                from app.services.alerts import withdrawal_reached
+                withdrawal_reached(alert)
 
             # Daily Telegram report (once per day at the configured hour)
             await loop.run_in_executor(None, lambda: _maybe_send_daily_report(risk))
@@ -273,32 +299,33 @@ async def _watchdog_loop():
                 mt5.connected = False
             if not mt5.connected:
                 if database.get_setting("alert_mt5_down") != "1":
-                    database.set_setting("alert_mt5_down", "1")
-                    await loop.run_in_executor(None, lambda: notifier.send(
-                        "MT5 disconnected. Open MetaTrader on the VPS and log in. "
-                        "The copier will not place trades until it is back."
-                    ))
+                    from app.services.alerts import mt5_down
+                    sent = await loop.run_in_executor(None, mt5_down)
+                    if sent:
+                        database.set_setting("alert_mt5_down", "1")
                 await loop.run_in_executor(None, mt5.initialize)
             elif database.get_setting("alert_mt5_down") == "1":
                 database.set_setting("alert_mt5_down", "0")
-                await loop.run_in_executor(None, lambda: notifier.send("MT5 is connected again."))
+                from app.services.alerts import mt5_up
+                await loop.run_in_executor(None, mt5_up)
 
             # Restart Telegram if copier should be running but isn't
             from server.routes.copier import _copier_should_run, _message_callback
+            from app.services.alerts import telegram_down, telegram_restarted
             global _downtime_alerted
             if _copier_should_run and not telegram.running:
                 ok, message = await loop.run_in_executor(
                     None, lambda: telegram.start(_message_callback)
                 )
                 await ws_manager.broadcast({"type": "signal", "text": f"Watchdog: {message}"})
-                # Downtime alert: listener died and the restart did NOT bring
-                # it back — tell the user's phone instead of failing silently.
-                if not ok and not _downtime_alerted and risk.get("downtime_alerts_enabled", True):
-                    _downtime_alerted = True
-                    await loop.run_in_executor(None, lambda: notifier.send(
-                        f"🚨 COPIER DOWN: Telegram listener died and restart failed "
-                        f"({message}). Check the VPS."
-                    ))
+                # Downtime alert: listener died. Tell the phone instead of failing silently.
+                if ok:
+                    await loop.run_in_executor(None, lambda: telegram_restarted(message))
+                    _downtime_alerted = False
+                elif not _downtime_alerted:
+                    sent = await loop.run_in_executor(None, lambda: telegram_down(message))
+                    if sent:
+                        _downtime_alerted = True
             elif telegram.running and telegram.ready:
                 _downtime_alerted = False  # healthy again — re-arm the alert
 
@@ -308,8 +335,9 @@ async def _watchdog_loop():
             # position_id (which equals the stored order_ticket for market
             # entries) and sum open+close deals. Skip position 0 (balance ops).
             if mt5.connected:
+                deals = mt5.history_deals(days=35)
                 profits: dict[int, float] = {}
-                for deal in mt5.history_deals(days=35):
+                for deal in deals:
                     pos = deal.get("position_id")
                     if not pos:
                         continue
@@ -319,8 +347,26 @@ async def _watchdog_loop():
                     profits[int(pos)] = profits.get(int(pos), 0.0) + profit
                 for ticket, profit in profits.items():
                     database.update_trade_profit(ticket, profit)
+                from app.services.alerts import report_closes
+                report_closes(deals)
+            await loop.run_in_executor(None, _phone_runtime)
         except Exception as exc:
             database.log_error("watchdog_loop", str(exc))
+            from app.services.alerts import loop_failed
+            loop_failed("watchdog_loop", exc)
+
+
+def _phone_runtime() -> None:
+    """Heartbeat and kill-switch edge. Safe to call when the watchdog is off."""
+    from app.services.alerts import watch_runtime
+
+    connected = bool(mt5.connected and mt5.account_info())
+    watch_runtime(
+        svc.all_risk_settings(),
+        mt5_connected=connected,
+        telegram_running=bool(telegram.running),
+        telegram_ready=bool(telegram.ready),
+    )
 
 
 async def _resume_copier():
@@ -334,19 +380,28 @@ async def _resume_copier():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from app.services.alerts import app_started, app_stopped, start_command_bot, stop_command_bot
+    from app.services.updater import local_version
+
+    app_started(local_version(BASE_DIR) or "unknown", kill_switch=svc.get_bool("kill_switch", False))
+    start_command_bot()
     # Start all background loops
     pending_task = asyncio.create_task(_pending_loop())
     automation_task = asyncio.create_task(_automation_loop())
     watchdog_task = asyncio.create_task(_watchdog_loop())
     resume_task = asyncio.create_task(_resume_copier())
-    yield
-    # Graceful shutdown
-    pending_task.cancel()
-    automation_task.cancel()
-    watchdog_task.cancel()
-    resume_task.cancel()
-    telegram.stop()
-    mt5.shutdown()
+    try:
+        yield
+    finally:
+        # Graceful shutdown
+        pending_task.cancel()
+        automation_task.cancel()
+        watchdog_task.cancel()
+        resume_task.cancel()
+        stop_command_bot()
+        app_stopped()
+        telegram.stop()
+        mt5.shutdown()
 
 
 app = FastAPI(title="TG MT5 Copier API", lifespan=lifespan)
@@ -375,6 +430,7 @@ app.include_router(history.router, prefix="/api")
 app.include_router(setup_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(updates_router, prefix="/api")
+app.include_router(alerts_router, prefix="/api")
 
 
 class _AppScreens(StaticFiles):
