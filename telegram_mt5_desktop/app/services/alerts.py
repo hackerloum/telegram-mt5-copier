@@ -386,6 +386,37 @@ def app_stopped() -> None:
         logger.exception("Alert flush on shutdown failed")
 
 
+def update_available(*, current: str, latest: str, changes: list | None, minutes: int) -> bool:
+    lines = [
+        f"⬆️ Update {latest} available",
+        f"You are on {current or 'unknown'}.",
+        f"Installs automatically in about {minutes} minute(s) unless you choose Not now in the app.",
+        "Open positions stay in MT5; trade management resumes after restart.",
+    ]
+    for section in changes or []:
+        version = section.get("version") or latest
+        notes = section.get("notes") or []
+        if notes:
+            lines.append(f"\n{version}:")
+            for note in notes[:8]:
+                lines.append(f"• {note}")
+    return emit(
+        "alert_lifecycle",
+        "\n".join(lines),
+        dedupe_key=f"update-available:{latest}",
+    )
+
+
+def update_rolled_back(detail: str) -> bool:
+    return emit(
+        "alert_lifecycle",
+        "🔴 Update rolled back\n"
+        f"{detail}\n"
+        "The previous version was restored. Open positions stayed in MT5.",
+        dedupe_key=f"update-rollback:{_short(detail)}",
+    )
+
+
 def start_command_bot() -> None:
     global _poller
     if _poller is not None:

@@ -4,7 +4,11 @@ Newest version first. The in-app Update screen shows every section newer than th
 
 ## 0.5.3
 - When an update is available, the Tools page lists what is in it before you install
-- After Update, the app restarts and the copier starts again on its own
+- Automatic updates (on by default): checks in the background about every 30 minutes, shows a 5-minute countdown with Update now / Not now, then installs if nobody acts
+- Not now postpones until the next background check (~30 minutes)
+- Before swapping files: backs up the program, runs a pre-flight import, waits for any in-flight MT5 order to finish
+- If the new version is not healthy on port 8765 within about 2 minutes, restores the backup and restarts the previous version
+- After Update, the app restarts and the copier starts again on its own; open positions stay in MT5 and management resumes after restart
 - Update check still keeps your login, settings, and trade history
 
 ## 0.5.2

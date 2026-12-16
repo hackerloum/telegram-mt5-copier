@@ -408,6 +408,26 @@ async def _resume_copier():
     await loop.run_in_executor(None, start_copier)
 
 
+async def _auto_update_loop():
+    """Periodic update check + countdown ticks (works even when the window is in the tray)."""
+    from app.services.auto_update import get_controller
+    from app.services.alerts import loop_failed
+
+    controller = get_controller(BASE_DIR)
+    # Short delay so startup is not competing with MT5/Telegram bring-up.
+    await asyncio.sleep(20)
+    while True:
+        try:
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, controller.tick)
+        except Exception as exc:
+            try:
+                loop_failed("auto_update", exc)
+            except Exception:
+                pass
+        await asyncio.sleep(5)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from app.services.alerts import app_started, app_stopped, start_command_bot, stop_command_bot
@@ -423,6 +443,7 @@ async def lifespan(app: FastAPI):
     automation_task = asyncio.create_task(_automation_loop())
     watchdog_task = asyncio.create_task(_watchdog_loop())
     resume_task = asyncio.create_task(_resume_copier())
+    auto_update_task = asyncio.create_task(_auto_update_loop())
     try:
         yield
     finally:
@@ -431,6 +452,7 @@ async def lifespan(app: FastAPI):
         automation_task.cancel()
         watchdog_task.cancel()
         resume_task.cancel()
+        auto_update_task.cancel()
         stop_command_bot()
         app_stopped()
         telegram.stop()

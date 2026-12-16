@@ -298,12 +298,29 @@ export type UpdateChange = {
   notes: string[];
 };
 
+export type AutoUpdateStatus = {
+  auto_update_enabled: boolean;
+  pending: boolean;
+  applying: boolean;
+  target_version: string;
+  current: string;
+  deadline_ts: number;
+  seconds_remaining: number;
+  changes: UpdateChange[];
+  postponed_version: string;
+  last_check_at: number;
+  check_interval_seconds: number;
+  countdown_seconds: number;
+  error: string;
+};
+
 export type UpdateStatus = {
   current: string;
   latest: string;
   update_available: boolean;
   changes?: UpdateChange[];
   error: string;
+  auto?: AutoUpdateStatus;
 };
 
 export const useUpdateStatus = () =>
@@ -311,7 +328,9 @@ export const useUpdateStatus = () =>
     queryKey: ["update-status"],
     queryFn: () =>
       api.get("/updates").then((r) => r.data as UpdateStatus),
-    refetchInterval: 10 * 60 * 1000,
+    // Poll often while a countdown may be running (tray / away case).
+    refetchInterval: (query) =>
+      query.state.data?.auto?.pending || query.state.data?.auto?.applying ? 1000 : 30_000,
     retry: false,
   });
 
@@ -346,6 +365,19 @@ export const useApplyUpdate = () =>
     },
     onError: (e: unknown) => toast.error(errMsg(e)),
   });
+
+export const usePostponeUpdate = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post("/updates/postpone").then((r) => r.data as { ok: boolean; auto: AutoUpdateStatus }),
+    onSuccess: () => {
+      toast.info("Update postponed until the next check (~30 minutes)");
+      qc.invalidateQueries({ queryKey: ["update-status"] });
+    },
+    onError: (e: unknown) => toast.error(errMsg(e)),
+  });
+};
 
 export function useSignIn2FA() {
   const qc = useQueryClient();

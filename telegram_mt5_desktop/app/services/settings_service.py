@@ -208,6 +208,7 @@ class SettingsService:
             "telegram_bot_token": self.get("telegram_bot_token", ""),
             "telegram_alert_chat_id": self.get("telegram_alert_chat_id", ""),
             "heartbeat_url": self.get("heartbeat_url", "") or "",
+            "auto_update_enabled": self.get_bool("auto_update_enabled", True),
             "alert_order_filled": self.get_bool("alert_order_filled", True),
             "alert_pending_placed": self.get_bool("alert_pending_placed", True),
             "alert_pending_filled": self.get_bool("alert_pending_filled", True),
