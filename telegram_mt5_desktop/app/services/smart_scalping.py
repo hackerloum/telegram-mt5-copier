@@ -266,6 +266,10 @@ class SmartScalping:
         minimum = snap_up(spec["volume_min"], spec["volume_step"])
         limit = min(settings["max_lot"], profile["lot_override"] or settings["default_lot"],
                     spec["volume_max"])
+        if plan.adaptive_minimum:
+            # Smart entries have their own default, independent of larger
+            # regular copier lots. A lower cap always wins.
+            limit = min(limit, plan.config.lot_per_position, cfg.lot_per_position)
         if limit < minimum:
             return f"Lot cap {limit:g} is below broker minimum {minimum:g}"
         # Reserve equal shares normally. If a share is smaller than the

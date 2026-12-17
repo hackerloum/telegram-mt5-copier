@@ -3,6 +3,7 @@
 Newest version first. The in-app Update screen shows every section newer than the version you have installed.
 
 ## 0.5.9
+- Smart Scalping now has its own Lots per position setting, defaulting to 0.01 for new setups. Lower limits and the total risk budget still apply.
 - Smart Scalping can open fewer minimum-sized positions when a single share is too small but the remaining total stop budget covers the broker minimum. Lot caps and protective stops still apply.
 - Rejected entries show estimated minimum stop risk and available budget. Replayed or older Telegram heads-ups no longer generate misleading active-trade alerts after zero fills.
 

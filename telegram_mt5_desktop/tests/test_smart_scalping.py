@@ -123,7 +123,7 @@ def test_risk_blocks(setup, setting, value):
 
 def test_lot_risk_shared(setup):
     setup.settings.set("default_lot", 0.1)
-    ex = setup.launch(momentum=False)
+    ex = setup.launch(momentum=False, lot_per_position=0.1)
     ex.handle_message(HEAD, CHANNEL, 1)
     paper = setup.paper
     assert paper.positions[0]["volume"] == 0.02
@@ -361,6 +361,26 @@ def test_minimum_lot_above_step_uses_first_legal_multiple(setup, monkeypatch):
     spec = paper.symbol_info("XAUUSD")
     spec.update(volume_min=0.015, volume_step=0.01)
     monkeypatch.setattr(paper, "symbol_info", lambda symbol: spec)
-    ex = setup.launch()
+    ex = setup.launch(lot_per_position=0.1)
     assert ex.handle_message(HEAD, CHANNEL, 1).success
     assert [p["volume"] for p in paper.positions] == [0.02]
+
+
+def test_smart_default_lot_on_existing_settings_and_additions(setup):
+    setup.settings.set("default_lot", 0.1)
+    ex = setup.launch()
+    setup.db.set_setting("smart_scalping", '{"enabled":true,"momentum":false}')
+    assert ex.handle_message(HEAD, CHANNEL, 1).success
+    setup.paper.quote(10, 3664, 3664.2)
+    ex.handle_message(LEVELS, CHANNEL, 2)
+    assert [p["volume"] for p in setup.paper.positions] == [0.01] * 3
+
+
+def test_smart_default_never_rounds_up_to_larger_broker_minimum(setup, monkeypatch):
+    setup.settings.set("default_lot", 0.1)
+    spec = setup.paper.symbol_info("XAUUSD")
+    spec.update(volume_min=0.02)
+    monkeypatch.setattr(setup.paper, "symbol_info", lambda symbol: spec)
+    result = setup.launch().handle_message(HEAD, CHANNEL, 1)
+    assert not result.success and "Lot cap 0.01" in result.message
+    assert setup.paper.count == 0
