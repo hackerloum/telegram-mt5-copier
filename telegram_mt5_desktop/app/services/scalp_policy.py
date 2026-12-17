@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     enabled: bool = False
+    lot_per_position: float = Field(0.01, gt=0, le=100)
     initial: int = Field(2, ge=1, le=10)
     maximum: int = Field(4, ge=1, le=10)
     risk_pct: float = Field(1, gt=0, le=5)
@@ -75,6 +76,8 @@ class Plan(BaseModel):
     budget: float
     sl: float
     distance: float
+    # Existing positions retain the sizing rules in effect at entry.
+    adaptive_minimum: bool = False
     tickets: list[int] = Field(default_factory=list)
     levels: list[float] = Field(default_factory=list)
     low: float | None = None

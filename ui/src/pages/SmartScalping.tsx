@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 
 const fields = [
+  ["lot_per_position", "Lots per position", 0.001, 100, 0.001],
   ["initial", "Initial positions", 1, 10, 1],
   ["maximum", "Maximum per scalp", 1, 10, 1],
   ["risk_pct", "Total stop risk (%)", 0.01, 5, 0.01],
@@ -121,7 +122,7 @@ export default function SmartScalping() {
         </div>
         {!valid && <p className="text-rose-300 text-xs">Check field limits, split counts and initial ≤ maximum.</p>}
         <p className={data.cap >= 0 && data.cap < cfg.maximum ? "text-amber-300 text-xs" : "text-slate-400 text-xs"}>
-          Global open-trade cap {data.cap < 0 ? "unlimited" : data.cap} · Default lot {data.lot}. Each leg gets at most one share of the risk budget. Other open trades reduce capacity.</p>
+          Global open-trade cap {data.cap < 0 ? "unlimited" : data.cap} · Global default lot {data.lot}. Smart Scalping defaults to 0.01 lot per position. Lower lot caps and total stop risk still apply. If the broker minimum exceeds the remaining budget, the order is skipped.</p>
         <p className="text-xs text-slate-400">TP1 moves stops to entry. Counts apply in price order after TP1. Extra legs use the last exit. With TP1 alone there is no automatic profit exit.</p>
       </Card>
       <Card className="p-5 space-y-4">
