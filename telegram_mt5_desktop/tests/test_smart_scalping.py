@@ -301,3 +301,66 @@ def test_blocked_when_wrong_account_or_channel(setup, monkeypatch):
     monkeypatch.setattr(setup.paper, "account_info", lambda: dict(server="other", login=1))
     assert not ex.handle_message(LEVELS, CHANNEL, 2).success
     assert len(setup.paper.positions) == 2 and all(p["tp"] == 0 for p in setup.paper.positions)
+
+
+@pytest.mark.parametrize("balance, expected", [(801, 0), (802, 1), (1603, 1), (1604, 2)])
+def test_minimum_lot_uses_only_available_risk(setup, monkeypatch, balance, expected):
+    # With a stop 8.02 away, one 0.01 XAUUSD leg risks 8.02 account units.
+    paper = setup.paper
+    paper.balance = balance
+    paper.quote(0, 3681.48, 3681.68)
+    monkeypatch.setattr(paper, "atr", lambda symbol: 8.02 / 1.5)
+    ex = setup.launch()
+    result = ex.handle_message("Let's scalping BUY gold slowly", CHANNEL, 10)
+    assert result.success == bool(expected)
+    assert len(paper.positions) == expected
+    for leg in paper.positions:
+        assert leg["volume"] == 0.01 and leg["sl"] == 3673.66
+    assert sum(abs(p["price_open"] - p["sl"]) * p["volume"] * 100
+               for p in paper.positions) <= balance * 0.01 + 1e-9
+
+
+@pytest.mark.parametrize("channel", ["-1003684560419", "@bengoldtrader"])
+def test_rejected_buy_replay_silent_and_next_signal_rechecked(setup, monkeypatch, channel):
+    setup.db.add_channel(channel)
+    paper = setup.paper
+    paper.balance = 100
+    paper.quote(0, 3681.48, 3681.68)
+    monkeypatch.setattr(paper, "atr", lambda symbol: 8.02 / 1.5)
+    ex = setup.launch()
+    text = "Let's scalping BUY gold slowly"
+    result = ex.handle_message(text, channel, 10)
+    assert not result.success and not paper.positions
+    assert "0.01 lot needs 8.02" in result.message and "available 1 of 1" in result.message
+    assert len(setup.reports) == 1
+    ex = setup.launch()
+    for mid in (10, 9):
+        assert not ex.handle_message(text, channel, mid).success
+    assert len(setup.reports) == 1
+    assert not ex.handle_message("BUY GOLD SL 3673.66 TP 3690", channel, 11).success
+    assert not paper.positions
+    paper.balance = 1000
+    assert ex.handle_message(text, channel, 12).success
+    assert paper.count == 1
+
+
+@pytest.mark.parametrize("key, value", [("default_lot", 0.005), ("max_lot", 0.005),
+                                        ("risk_percent", 0.05), ("max_daily_risk", 1)])
+def test_minimum_fallback_cannot_override_other_limits(setup, key, value):
+    setup.paper.balance = 1200
+    setup.settings.set(key, value)
+    ex = setup.launch()
+    result = ex.handle_message(HEAD, CHANNEL, 1)
+    assert not result.success and setup.paper.count == 0
+
+
+def test_minimum_lot_above_step_uses_first_legal_multiple(setup, monkeypatch):
+    paper = setup.paper
+    paper.balance = 1900
+    setup.settings.set("default_lot", 0.1)
+    spec = paper.symbol_info("XAUUSD")
+    spec.update(volume_min=0.015, volume_step=0.01)
+    monkeypatch.setattr(paper, "symbol_info", lambda symbol: spec)
+    ex = setup.launch()
+    assert ex.handle_message(HEAD, CHANNEL, 1).success
+    assert [p["volume"] for p in paper.positions] == [0.02]

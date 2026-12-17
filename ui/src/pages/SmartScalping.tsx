@@ -121,7 +121,7 @@ export default function SmartScalping() {
         </div>
         {!valid && <p className="text-rose-300 text-xs">Check field limits, split counts and initial ≤ maximum.</p>}
         <p className={data.cap >= 0 && data.cap < cfg.maximum ? "text-amber-300 text-xs" : "text-slate-400 text-xs"}>
-          Global open-trade cap {data.cap < 0 ? "unlimited" : data.cap} · Default lot {data.lot}. Each leg gets at most one share of the risk budget. Other open trades reduce capacity.</p>
+          Global open-trade cap {data.cap < 0 ? "unlimited" : data.cap} · Default lot {data.lot}. If one share is too small, a broker-minimum lot can use unused shares. The total risk limit still applies, so fewer positions may open.</p>
         <p className="text-xs text-slate-400">TP1 moves stops to entry. Counts apply in price order after TP1. Extra legs use the last exit. With TP1 alone there is no automatic profit exit.</p>
       </Card>
       <Card className="p-5 space-y-4">

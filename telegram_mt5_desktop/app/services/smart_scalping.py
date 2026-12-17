@@ -5,7 +5,7 @@ import time
 
 from app.models.signal import Signal
 from app.models.trade_result import TradeResult
-from app.services.order_safety import is_app_magic, min_stop_distance, normalize_volume
+from app.services.order_safety import is_app_magic, min_stop_distance, normalize_volume, snap_up
 from app.services.scalp import SCALP_ORDER_COMMENT, is_management_message, parse_heads_up
 from app.services.scalp_policy import Plan, policy
 
@@ -45,17 +45,21 @@ class SmartScalping:
             return None
         heads = parse_heads_up(raw)
         if heads:
-            if plan and not plan.tickets and not plan.pending_send and mid > plan.message_id:
+            # Edits and reconnects can replay the same Telegram ID. Do not
+            # turn an earlier rejection into an "active trade" notification.
+            if self.db.is_duplicate_signal(channel, mid) or (plan and mid <= plan.message_id):
+                return TradeResult(False, "Duplicate or stale scalp heads-up")
+            if plan and plan.pending_send:
+                return self.report(plan, "Unconfirmed order, verify fills in MT5", False)
+            if plan and plan.tickets:
+                return self.report(plan, "Another heads-up ignored while managing this scalp", False)
+            if plan:
+                # The zero-fill record only guards against late levels.
                 plan.finished = True
                 self.db.store_smart(plan)
                 self.active.pop(channel)
-                plan = None
                 if not cfg.enabled:
                     return None
-            if plan:
-                return self.report(plan, "Another heads-up ignored while managing this scalp", False)
-            if self.db.is_duplicate_signal(channel, mid):
-                return TradeResult(False, "Duplicate heads-up")
             side, symbol = heads
             if not symbol:
                 return TradeResult(False, "Smart scalp needs an explicit symbol")
@@ -152,7 +156,8 @@ class SmartScalping:
         pct = self.percent(cfg)
         plan = Plan(channel=channel, symbol=mapped, direction=side, account=account_key(account),
                     signal_id=sid, message_id=mid, started=self.clock(), config=cfg,
-                    budget=account["balance"] * pct / 100, sl=sl, distance=distance)
+                    budget=account["balance"] * pct / 100, sl=sl, distance=distance,
+                    adaptive_minimum=True)
         self.active[channel] = plan
         self.db.store_smart(plan)
         reason = ""
@@ -200,7 +205,7 @@ class SmartScalping:
                 and p["symbol"] == plan.symbol and p["type"] == (0 if plan.sign > 0 else 1)]
 
     def enter(self, plan, initial=False):
-        """One checked send. Each slot reserves its share, even before levels arrive."""
+        """Size one leg against both the planned share and remaining stop risk."""
         cfg = policy(self.db)
         account = self.mt5.account_info()
         if (not cfg.enabled or not account or account_key(account) != plan.account
@@ -254,13 +259,32 @@ class SmartScalping:
             return "Missing position protection"
         used = sum(max(0, plan.sign * (p["price_open"] - p["sl"])) * factor * p["volume"]
                    for p in owned)
-        allocation = min(budget / plan.config.maximum, budget - used)
-        limit = min(settings["max_lot"], profile["lot_override"] or settings["default_lot"])
+        remaining = max(0.0, budget - used)
+        risk_per_lot = abs(price - plan.sl) * factor
+        if not positive(risk_per_lot, budget, spec.get("volume_max")):
+            return "Cannot price stop risk"
+        minimum = snap_up(spec["volume_min"], spec["volume_step"])
+        limit = min(settings["max_lot"], profile["lot_override"] or settings["default_lot"],
+                    spec["volume_max"])
+        if limit < minimum:
+            return f"Lot cap {limit:g} is below broker minimum {minimum:g}"
+        # Reserve equal shares normally. If a share is smaller than the
+        # minimum, fund exactly one minimum from unused slots, never more.
+        share = budget / plan.config.maximum
+        minimum_cost = minimum * risk_per_lot
+        if plan.adaptive_minimum:
+            share = max(share, minimum_cost)
+        allocation = min(share, remaining)
+        if minimum_cost > allocation + 1e-9:
+            currency = account.get("currency") or "account units"
+            return (f"Risk budget too small: {minimum:g} lot needs {minimum_cost:.4g} {currency} "
+                    f"at this SL, available {allocation:.4g} of {budget:.4g} "
+                    f"({100 * budget / account['balance']:.4g}% of balance)")
         volume, error = normalize_volume(
-            min(limit, allocation / (abs(price - plan.sl) * factor)),
+            min(limit, allocation / risk_per_lot),
             spec["volume_min"], spec["volume_max"], spec["volume_step"], allow_raise_to_min=False)
-        if not volume:
-            return f"Risk budget too small: {error}"
+        if not volume or volume > limit or volume * risk_per_lot > allocation + 1e-9:
+            return f"Cannot size within stop budget: {error or 'volume exceeds limit'}"
         sig = Signal("Smart scalp", plan.direction, plan.symbol, plan.sl, tp,
                      source_channel=plan.channel, is_scalp=True, instant_scalp=True)
         check = self.risk.validate(sig, price, lot=volume, tick=tick, lots=[volume])

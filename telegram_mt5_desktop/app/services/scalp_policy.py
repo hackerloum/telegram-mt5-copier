@@ -75,6 +75,8 @@ class Plan(BaseModel):
     budget: float
     sl: float
     distance: float
+    # Existing positions retain the sizing rules in effect at entry.
+    adaptive_minimum: bool = False
     tickets: list[int] = Field(default_factory=list)
     levels: list[float] = Field(default_factory=list)
     low: float | None = None
